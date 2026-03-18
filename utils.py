@@ -1,5 +1,11 @@
 """Shared model loading and generation utilities."""
 
+import gc
+import json
+import os
+import time
+from pathlib import Path
+
 import torch
 from transformers import (
     AutoProcessor,
@@ -12,6 +18,46 @@ MODEL_PRESETS = {
     "gemma4b": "google/gemma-3-4b-it",
 }
 DEFAULT_MODEL = MODEL_PRESETS["gemma4b"]
+
+
+def retry_call(fn, *, attempts=3, delay=2.0, name="operation"):
+    last_err = None
+    for attempt in range(1, attempts + 1):
+        try:
+            return fn()
+        except Exception as err:
+            last_err = err
+            if attempt == attempts:
+                break
+            print(
+                f"[RETRY] {name} failed ({attempt}/{attempts}): {err}",
+                flush=True,
+            )
+            time.sleep(delay * attempt)
+    raise RuntimeError(f"{name} failed after {attempts} attempts") from last_err
+
+
+def atomic_torch_save(obj, path):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    torch.save(obj, tmp)
+    os.replace(tmp, path)
+
+
+def atomic_json_dump(obj, path, **kwargs):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    with open(tmp, "w") as f:
+        json.dump(obj, f, **kwargs)
+    os.replace(tmp, path)
+
+
+def cleanup_memory():
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
 
 def resolve_model_name(model_name):
@@ -76,25 +122,53 @@ def generation_eos_ids(tokenizer):
     return eos_ids
 
 
+def parse_dtype(dtype_name):
+    dtype_name = str(dtype_name).lower()
+    mapping = {
+        "float32": torch.float32,
+        "fp32": torch.float32,
+        "float": torch.float32,
+        "bfloat16": torch.bfloat16,
+        "bf16": torch.bfloat16,
+        "float16": torch.float16,
+        "fp16": torch.float16,
+    }
+    if dtype_name not in mapping:
+        raise ValueError(f"Unsupported dtype: {dtype_name}")
+    return mapping[dtype_name]
+
+
 def model_load_dtype():
+    return parse_dtype(os.environ.get("MODEL_DTYPE", "float32"))
+
+
+def model_device_map():
     if not torch.cuda.is_available():
-        return torch.float32
-    if torch.cuda.is_bf16_supported():
-        return torch.bfloat16
-    return torch.float16
+        return None
+    model_device = os.environ.get("MODEL_DEVICE", "cuda:0")
+    return {"": model_device}
 
 
 def load_model_and_tokenizer(model_name):
     model_name = str(resolve_model_name(model_name))
-    tokenizer = AutoProcessor.from_pretrained(model_name)
+    local_only = os.environ.get("HF_LOCAL_ONLY", "0") == "1"
+    tokenizer = retry_call(
+        lambda: AutoProcessor.from_pretrained(model_name, local_files_only=local_only),
+        name=f"load processor {model_name}",
+    )
     dtype = model_load_dtype()
-    model = Gemma3ForConditionalGeneration.from_pretrained(
-        model_name,
-        torch_dtype=dtype,
-        device_map={"": "cuda:0"} if torch.cuda.is_available() else None,
+    model = retry_call(
+        lambda: Gemma3ForConditionalGeneration.from_pretrained(
+            model_name,
+            torch_dtype=dtype,
+            device_map=model_device_map(),
+            local_files_only=local_only,
+        ),
+        name=f"load model {model_name}",
     )
     if not torch.cuda.is_available():
         model.to("cpu")
+    model.eval()
     return model_name, tokenizer, model
 
 

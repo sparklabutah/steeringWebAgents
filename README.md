@@ -39,12 +39,24 @@ MODEL=gemma4b ./run_all.sh
 PYTHON_BIN=python ./run_all.sh
 ALPHA_PERCENT=15 ./run_all.sh
 ALPHAS=1,0,-1 ./run_all.sh
+MODEL_DTYPE=float32 MODEL_DEVICE=cuda:0 ./run_all.sh
+HF_LOCAL_ONLY=1 ./run_all.sh
+SAVE_HIDDEN_STATES=1 ./run_all.sh
+CHECKPOINT_EVERY=25 ./run_all.sh
 SINGLE_TOP_K=3 ./run_all.sh
 SINGLE_LATENTS=LAYER_WIDTH_ID,LAYER_WIDTH_ID ./run_all.sh
 PRESETS=path,hub,compare_hub,compare_broadcast,compare_path ./run_all.sh
 RUN_COLLECT=0 RUN_CIRCUITS=0 RUN_STEERING=1 ./run_all.sh
 RUN_ID=my_run ./run_all.sh
 ```
+
+## Reliability Notes
+
+- Default model dtype is `float32` (`MODEL_DTYPE`) for this branch.
+- Collection writes per-step `.pt` files atomically and drops `hidden_states` unless `SAVE_HIDDEN_STATES=1`.
+- Circuit discovery writes resumable checkpoints every `CHECKPOINT_EVERY` samples.
+- Steering resumes completed alphas from existing `results.json` files.
+- WebShop/Hugging Face outages now fail the run instead of silently producing invalid data.
 
 ## Outputs
 

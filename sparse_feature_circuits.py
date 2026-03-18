@@ -35,7 +35,10 @@ import torch.nn.functional as F
 from sae import jumprelu_encode, load_sae, sae_decode
 from utils import (
     DEFAULT_MODEL,
+    atomic_json_dump,
+    atomic_torch_save,
     build_inputs,
+    cleanup_memory,
     encode_text,
     get_model_layers,
     load_model_and_tokenizer,
@@ -104,6 +107,32 @@ def compute_metric(logits_last, think_id, act_ids):
     think_lp = lp[think_id]
     act_lp = torch.stack([lp[t] for t in act_ids]).max()
     return think_lp - act_lp
+
+
+def checkpoint_path(out_dir, stem):
+    return os.path.join(out_dir, f"{stem}.checkpoint.pt")
+
+
+def maybe_save_checkpoint(args, stem, state, idx, total):
+    if args.checkpoint_every <= 0:
+        return
+    if idx + 1 < total and (idx + 1) % args.checkpoint_every != 0:
+        return
+    atomic_torch_save(state, checkpoint_path(args.out_dir, stem))
+
+
+def load_checkpoint(out_dir, stem):
+    path = checkpoint_path(out_dir, stem)
+    if not os.path.exists(path):
+        return None
+    print(f"[RESUME] {path}")
+    return torch.load(path, weights_only=False)
+
+
+def clear_checkpoint(out_dir, stem):
+    path = checkpoint_path(out_dir, stem)
+    if os.path.exists(path):
+        os.remove(path)
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -188,9 +217,23 @@ def run_node_phase(args, model, tokenizer, saes, samples, think_id, act_ids, dev
     z_sum = {l: torch.zeros(n) for l, n in n_latents.items()}
     metrics = {l: [] for l in saes}
     n_proc, n_think, n_act = 0, 0, 0
+    start_idx = 0
+    ckpt = load_checkpoint(args.out_dir, f"nodes_{args.width}")
+    if ckpt is not None:
+        ie_sum = ckpt["ie_sum"]
+        ie_abs_sum = ckpt["ie_abs_sum"]
+        ie_think_sum = ckpt["ie_think_sum"]
+        ie_act_sum = ckpt["ie_act_sum"]
+        z_sum = ckpt["z_sum"]
+        metrics = ckpt["metrics"]
+        n_proc = ckpt["n_proc"]
+        n_think = ckpt["n_think"]
+        n_act = ckpt["n_act"]
+        start_idx = ckpt["next_idx"]
     t0 = time.time()
 
-    for i, sample in enumerate(samples):
+    for i in range(start_idx, len(samples)):
+        sample = samples[i]
         try:
             res = compute_node_ie_single(
                 model,
@@ -230,6 +273,25 @@ def run_node_phase(args, model, tokenizer, saes, samples, think_id, act_ids, dev
         )
 
         del res
+        maybe_save_checkpoint(
+            args,
+            f"nodes_{args.width}",
+            {
+                "ie_sum": ie_sum,
+                "ie_abs_sum": ie_abs_sum,
+                "ie_think_sum": ie_think_sum,
+                "ie_act_sum": ie_act_sum,
+                "z_sum": z_sum,
+                "metrics": metrics,
+                "n_proc": n_proc,
+                "n_think": n_think,
+                "n_act": n_act,
+                "next_idx": i + 1,
+            },
+            i,
+            len(samples),
+        )
+        cleanup_memory()
 
     if n_proc == 0:
         print("No samples processed!")
@@ -272,7 +334,7 @@ def run_node_phase(args, model, tokenizer, saes, samples, think_id, act_ids, dev
     # Save
     os.makedirs(args.out_dir, exist_ok=True)
     save_path = os.path.join(args.out_dir, f"nodes_{args.width}.pt")
-    torch.save(
+    atomic_torch_save(
         {
             "node_results": node_results,
             "n_processed": n_proc,
@@ -308,9 +370,9 @@ def run_node_phase(args, model, tokenizer, saes, samples, think_id, act_ids, dev
             }
             for r in range(min(args.top_n, len(nr["ranked"])))
         ]
-    with open(json_path, "w") as f:
-        json.dump(json_out, f, indent=2)
+    atomic_json_dump(json_out, json_path, indent=2)
     print(f"Saved: {json_path}")
+    clear_checkpoint(args.out_dir, f"nodes_{args.width}")
 
     return node_results
 
@@ -471,9 +533,16 @@ def run_edge_phase(
         for La, Lb in pairs
     }
     n_proc = 0
+    start_idx = 0
+    ckpt = load_checkpoint(args.out_dir, f"edges_{args.width}")
+    if ckpt is not None:
+        edge_sums = ckpt["edge_sums"]
+        n_proc = ckpt["n_proc"]
+        start_idx = ckpt["next_idx"]
     t0 = time.time()
 
-    for i, sample in enumerate(samples):
+    for i in range(start_idx, len(samples)):
+        sample = samples[i]
         try:
             edges, z_top = compute_edge_ie_single(
                 model,
@@ -502,6 +571,14 @@ def run_edge_phase(
         )
 
         del edges, z_top
+        maybe_save_checkpoint(
+            args,
+            f"edges_{args.width}",
+            {"edge_sums": edge_sums, "n_proc": n_proc, "next_idx": i + 1},
+            i,
+            len(samples),
+        )
+        cleanup_memory()
 
     if n_proc == 0:
         print("No samples processed!")
@@ -540,7 +617,7 @@ def run_edge_phase(
 
     # Save
     os.makedirs(args.out_dir, exist_ok=True)
-    torch.save(
+    atomic_torch_save(
         {
             "edge_means": edge_means,
             "top_features": top_features,
@@ -552,19 +629,19 @@ def run_edge_phase(
         os.path.join(args.out_dir, f"edges_{args.width}.pt"),
     )
 
-    with open(os.path.join(args.out_dir, f"edges_{args.width}.json"), "w") as f:
-        json.dump(
-            {
-                "n_processed": n_proc,
-                "width": args.width,
-                "layers": layers_sorted,
-                "edge_top_k": args.edge_top_k,
-                "top_edges": all_edges[:100],
-            },
-            f,
-            indent=2,
-        )
+    atomic_json_dump(
+        {
+            "n_processed": n_proc,
+            "width": args.width,
+            "layers": layers_sorted,
+            "edge_top_k": args.edge_top_k,
+            "top_edges": all_edges[:100],
+        },
+        os.path.join(args.out_dir, f"edges_{args.width}.json"),
+        indent=2,
+    )
     print(f"Saved: {args.out_dir}/edges_{args.width}.*")
+    clear_checkpoint(args.out_dir, f"edges_{args.width}")
 
     return edge_means
 
@@ -609,9 +686,16 @@ def run_validate_phase(
     }
 
     n_proc = 0
+    start_idx = 0
+    ckpt = load_checkpoint(args.out_dir, f"validation_{args.width}")
+    if ckpt is not None:
+        results_by_k = ckpt["results_by_k"]
+        n_proc = ckpt["n_proc"]
+        start_idx = ckpt["next_idx"]
     t0 = time.time()
 
-    for i, sample in enumerate(samples):
+    for i in range(start_idx, len(samples)):
+        sample = samples[i]
         prompt = sample["prompt"]
         inputs = build_inputs(tokenizer, prompt, device)
 
@@ -727,6 +811,14 @@ def run_validate_phase(
         n_proc += 1
         rate = n_proc / (time.time() - t0)
         print(f"  [{i + 1}/{len(samples)}] ({rate:.1f}/s)", flush=True)
+        maybe_save_checkpoint(
+            args,
+            f"validation_{args.width}",
+            {"results_by_k": results_by_k, "n_proc": n_proc, "next_idx": i + 1},
+            i,
+            len(samples),
+        )
+        cleanup_memory()
 
     if n_proc == 0:
         print("No samples processed!")
@@ -802,18 +894,18 @@ def run_validate_phase(
     # Save
     os.makedirs(args.out_dir, exist_ok=True)
     json_path = os.path.join(args.out_dir, f"validation_{args.width}.json")
-    with open(json_path, "w") as f:
-        json.dump(
-            {
-                "n_processed": n_proc,
-                "width": args.width,
-                "layers": layers_sorted,
-                "results": validation_results,
-            },
-            f,
-            indent=2,
-        )
+    atomic_json_dump(
+        {
+            "n_processed": n_proc,
+            "width": args.width,
+            "layers": layers_sorted,
+            "results": validation_results,
+        },
+        json_path,
+        indent=2,
+    )
     print(f"\nSaved: {json_path}")
+    clear_checkpoint(args.out_dir, f"validation_{args.width}")
 
     return validation_results
 
@@ -986,6 +1078,12 @@ def main():
     )
     parser.add_argument(
         "--seed", type=int, default=42, help="Random seed for val split"
+    )
+    parser.add_argument(
+        "--checkpoint-every",
+        type=int,
+        default=25,
+        help="Save resumable checkpoints every N samples (0 disables)",
     )
     parser.add_argument("--test-gradient", action="store_true")
     args = parser.parse_args()

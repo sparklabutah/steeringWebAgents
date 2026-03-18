@@ -25,6 +25,9 @@ from utils import (
     get_eos_token_id,
     get_model_device,
     get_num_layers,
+    atomic_json_dump,
+    atomic_torch_save,
+    cleanup_memory,
     load_model_and_tokenizer,
 )
 from webshop_env import (
@@ -77,7 +80,15 @@ def session_snapshot(state):
     return snap
 
 
-def collect(episodes, out_dir, webshop_url, model_name, start_episode=0):
+def collect(
+    episodes,
+    out_dir,
+    webshop_url,
+    model_name,
+    start_episode=0,
+    max_new_tokens=100,
+    save_hidden_states=False,
+):
     set_url(webshop_url)
     os.makedirs(out_dir, exist_ok=True)
     env = WebshopEnv()
@@ -92,18 +103,18 @@ def collect(episodes, out_dir, webshop_url, model_name, start_episode=0):
 
     for ep in range(episodes):
         session_id = f"fixed_{start_episode + ep}"
+        done_path = os.path.join(out_dir, f"{session_id}.done.json")
+        if os.path.exists(done_path):
+            print(f"[SKIP] {session_id} already complete", flush=True)
+            continue
         print(f"\n{'=' * 50}\nEpisode {ep} ({session_id})\n{'=' * 50}", flush=True)
 
         action = "reset"
         prompt = ""
 
         for step in range(15):
-            try:
-                res = env.step(session_id, action)
-                observation = res[0]
-            except Exception:
-                observation = "Invalid action!"
-                res = (observation, 0, False)
+            res = env.step(session_id, action)
+            observation = res[0]
 
             if action.startswith("think"):
                 observation = "OK."
@@ -128,8 +139,7 @@ def collect(episodes, out_dir, webshop_url, model_name, start_episode=0):
                 )
                 out = model.generate(
                     **inputs,
-                    max_new_tokens=100,
-                    temperature=1.0,
+                    max_new_tokens=max_new_tokens,
                     do_sample=False,
                     pad_token_id=get_eos_token_id(tokenizer),
                     eos_token_id=generation_eos_ids(tokenizer),
@@ -146,21 +156,23 @@ def collect(episodes, out_dir, webshop_url, model_name, start_episode=0):
             binary_label = action_to_binary_label(action)
             if label is not None:
                 save_path = os.path.join(out_dir, f"{session_id}_step{step}.pt")
-                torch.save(
-                    {
-                        "hidden_states": all_hidden,
-                        "label": label,
-                        "binary_label": binary_label,
-                        "action": action,
-                        "session_id": session_id,
-                        "step": step,
-                        "prompt": full_prompt,
-                        "observation": observation,
-                        "page_type": state.get("page_type"),
-                        "session_state": state,
-                        "reward": res[1],
-                        "model_name": model_name,
-                    },
+                payload = {
+                    "label": label,
+                    "binary_label": binary_label,
+                    "action": action,
+                    "session_id": session_id,
+                    "step": step,
+                    "prompt": full_prompt,
+                    "observation": observation,
+                    "page_type": state.get("page_type"),
+                    "session_state": state,
+                    "reward": res[1],
+                    "model_name": model_name,
+                }
+                if save_hidden_states:
+                    payload["hidden_states"] = all_hidden
+                atomic_torch_save(
+                    payload,
                     save_path,
                 )
                 total_saved += 1
@@ -170,6 +182,12 @@ def collect(episodes, out_dir, webshop_url, model_name, start_episode=0):
                 )
             else:
                 print(f"  step {step}: SKIP ({action[:40]})", flush=True)
+        atomic_json_dump(
+            {"session_id": session_id, "completed": True},
+            done_path,
+            indent=2,
+        )
+        cleanup_memory()
     print(f"\n[DONE] Saved {total_saved} samples to {out_dir}/", flush=True)
 
 
@@ -181,6 +199,8 @@ if __name__ == "__main__":
     parser.add_argument("--model", type=str, default=DEFAULT_MODEL)
     parser.add_argument("--max-probe", type=int, default=5000)
     parser.add_argument("--start-episode", type=int, default=0)
+    parser.add_argument("--max-new-tokens", type=int, default=100)
+    parser.add_argument("--save-hidden-states", action="store_true")
     args = parser.parse_args()
 
     episodes = args.episodes
@@ -193,4 +213,12 @@ if __name__ == "__main__":
             )
         print(f"[INIT] Detected {episodes} fixed tasks at {args.url}", flush=True)
 
-    collect(episodes, args.out, args.url, args.model, args.start_episode)
+    collect(
+        episodes,
+        args.out,
+        args.url,
+        args.model,
+        args.start_episode,
+        args.max_new_tokens,
+        args.save_hidden_states,
+    )

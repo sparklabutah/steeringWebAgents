@@ -16,7 +16,9 @@ from steering import make_multi_steering_hook, make_steering_hook
 from utils import (
     DEFAULT_MODEL,
     DEFAULT_WEBSHOP_URL,
+    atomic_json_dump,
     build_inputs,
+    cleanup_memory,
     decode_text,
     extract_action,
     generation_eos_ids,
@@ -154,12 +156,8 @@ def run_episode_multi(
 
     try:
         for step_i in range(max_steps):
-            try:
-                res = env.step(session_id, action)
-                observation = res[0]
-            except Exception:
-                observation = "Invalid action!"
-                res = (observation, 0, False)
+            res = env.step(session_id, action)
+            observation = res[0]
 
             if action.startswith("think"):
                 observation = "OK."
@@ -250,8 +248,16 @@ def run_experiment(
     exp_dir = os.path.join(out_dir, experiment_name)
     os.makedirs(exp_dir, exist_ok=True)
 
+    results_path = os.path.join(exp_dir, "results.json")
     results_by_alpha = {}
+    if os.path.exists(results_path):
+        with open(results_path) as f:
+            prior = json.load(f)
+        results_by_alpha = prior.get("results_by_alpha", {})
     for alpha in alphas:
+        if str(alpha) in results_by_alpha:
+            print(f"\n  --- alpha={alpha} already complete; skipping ---", flush=True)
+            continue
         print(f"\n  --- alpha={alpha} ---", flush=True)
         ep_results = []
 
@@ -276,6 +282,7 @@ def run_experiment(
                 f"act={result['act_count']} steps={result['n_steps']}",
                 flush=True,
             )
+            cleanup_memory()
         rewards = [r["reward"] for r in ep_results]
         summary = {
             "alpha": alpha,
@@ -303,9 +310,8 @@ def run_experiment(
             "alpha_percent": alpha_percent,
             "results_by_alpha": results_by_alpha,
         }
-        results_path = os.path.join(exp_dir, "results.json")
-        with open(results_path, "w") as f:
-            json.dump(exp_data, f, indent=2, default=str)
+        atomic_json_dump(exp_data, results_path, indent=2, default=str)
+        cleanup_memory()
 
     return results_by_alpha
 

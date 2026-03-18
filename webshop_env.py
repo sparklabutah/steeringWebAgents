@@ -6,6 +6,11 @@ from bs4.element import Comment
 
 WEBSHOP_URL = "http://100.97.124.94:3000"
 
+
+class WebshopUnavailable(RuntimeError):
+    pass
+
+
 ACTION_TO_TEMPLATE = {
     "Description": "description_page.html",
     "Features": "features_page.html",
@@ -102,7 +107,9 @@ def webshop_text(
     elif page_type == "end":
         url = f"{WEBSHOP_URL}/done/{session}/{asin}/{options}"
     client = http_session or requests
-    html = client.get(url, timeout=timeout).text
+    response = client.get(url, timeout=timeout)
+    response.raise_for_status()
+    html = response.text
     html_obj = BeautifulSoup(html, "html.parser")
     texts = html_obj.find_all(string=True)
     visible_texts = list(filter(tag_visible, texts))
@@ -225,9 +232,8 @@ class WebshopEnv:
                 http_session=self.http,
                 timeout=self.timeout,
             )
-        except Exception:
-            observation = "Invalid action!"
-            info = {}
+        except requests.RequestException as err:
+            raise WebshopUnavailable(f"WebShop request failed for {session}") from err
         if observation_:
             observation = observation_
         self.sessions[session].update(info)

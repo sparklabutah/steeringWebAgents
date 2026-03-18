@@ -7,6 +7,9 @@ cd "$ROOT_DIR"
 PYTHON_BIN="${PYTHON_BIN:-python}"
 WEBSHOP_URL="${WEBSHOP_URL:-http://100.97.124.94:3000}"
 MODEL="${MODEL:-gemma4b}"
+MODEL_DTYPE="${MODEL_DTYPE:-float32}"
+MODEL_DEVICE="${MODEL_DEVICE:-cuda:0}"
+HF_LOCAL_ONLY="${HF_LOCAL_ONLY:-0}"
 WIDTH="${WIDTH:-65k}"
 TOP_N="${TOP_N:-20}"
 EDGE_TOP_K="${EDGE_TOP_K:-50}"
@@ -24,6 +27,8 @@ RUN_STEERING="${RUN_STEERING:-1}"
 RUN_ID="${RUN_ID:-run_$(date +%Y%m%d_%H%M%S)}"
 COLLECT_START_EPISODE="${COLLECT_START_EPISODE:-0}"
 STEER_START_EPISODE="${STEER_START_EPISODE:-0}"
+SAVE_HIDDEN_STATES="${SAVE_HIDDEN_STATES:-0}"
+CHECKPOINT_EVERY="${CHECKPOINT_EVERY:-25}"
 
 DATA_ROOT="${DATA_ROOT:-data}"
 RESULTS_ROOT="${RESULTS_ROOT:-results}"
@@ -34,6 +39,8 @@ CIRCUITS_DIR="${RESULTS_DIR}/circuits_full"
 STEER_DIR="${RESULTS_DIR}/sae_steering"
 
 read -r -a LAYERS_ARR <<< "${LAYERS:-9 17 22 29}"
+
+export MODEL_DTYPE MODEL_DEVICE HF_LOCAL_ONLY
 
 mkdir -p "$DATA_DIR" "$LOG_DIR" "$CIRCUITS_DIR" "$STEER_DIR"
 
@@ -69,6 +76,7 @@ fi
 
 echo "[INIT] EPISODES=${EPISODES} MODEL=${MODEL} URL=${WEBSHOP_URL}"
 echo "[INIT] RUN_ID=${RUN_ID}"
+echo "[INIT] MODEL_DTYPE=${MODEL_DTYPE} MODEL_DEVICE=${MODEL_DEVICE}"
 
 run_step() {
   local name="$1"
@@ -81,13 +89,20 @@ run_step() {
 }
 
 if [[ "$RUN_COLLECT" == "1" ]]; then
-  run_step 01_collect_data \
-    "$PYTHON_BIN" collect_data.py \
-    --episodes "$EPISODES" \
-    --start-episode "$COLLECT_START_EPISODE" \
-    --out "$DATA_DIR" \
-    --model "$MODEL" \
+  collect_args=(
+    "$PYTHON_BIN" collect_data.py
+    --episodes "$EPISODES"
+    --start-episode "$COLLECT_START_EPISODE"
+    --out "$DATA_DIR"
+    --model "$MODEL"
+    --max-new-tokens "$MAX_NEW_TOKENS"
     --url "$WEBSHOP_URL"
+  )
+  if [[ "$SAVE_HIDDEN_STATES" == "1" ]]; then
+    collect_args+=(--save-hidden-states)
+  fi
+  run_step 01_collect_data \
+    "${collect_args[@]}"
 fi
 
 if [[ "$RUN_CIRCUITS" == "1" ]]; then
@@ -95,18 +110,23 @@ if [[ "$RUN_CIRCUITS" == "1" ]]; then
     echo "[ERROR] Data directory not found: $DATA_DIR" >&2
     exit 1
   fi
-  run_step 02_circuit_discovery \
-    "$PYTHON_BIN" sparse_feature_circuits.py \
-    --phase all \
-    --data "$DATA_DIR" \
-    --model "$MODEL" \
-    --width "$WIDTH" \
-    --layers "${LAYERS_ARR[@]}" \
-    --edge-top-k "$EDGE_TOP_K" \
-    --top-n "$TOP_N" \
-    --val-split "$VAL_SPLIT" \
-    --seed "$SEED" \
-    --out-dir "$CIRCUITS_DIR"
+  if [[ -f "${CIRCUITS_DIR}/nodes_${WIDTH}.pt" && -f "${CIRCUITS_DIR}/edges_${WIDTH}.pt" && -f "${CIRCUITS_DIR}/validation_${WIDTH}.json" ]]; then
+    echo "[SKIP] Circuit artifacts already complete: ${CIRCUITS_DIR}"
+  else
+    run_step 02_circuit_discovery \
+      "$PYTHON_BIN" sparse_feature_circuits.py \
+      --phase all \
+      --data "$DATA_DIR" \
+      --model "$MODEL" \
+      --width "$WIDTH" \
+      --layers "${LAYERS_ARR[@]}" \
+      --edge-top-k "$EDGE_TOP_K" \
+      --top-n "$TOP_N" \
+      --val-split "$VAL_SPLIT" \
+      --seed "$SEED" \
+      --checkpoint-every "$CHECKPOINT_EVERY" \
+      --out-dir "$CIRCUITS_DIR"
+  fi
 fi
 
 if [[ "$RUN_STEERING" == "1" && ! -f "${CIRCUITS_DIR}/nodes_${WIDTH}.pt" ]]; then

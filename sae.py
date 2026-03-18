@@ -1,11 +1,14 @@
 """GemmaScope 2 SAE loading, encoding, and decoding."""
 
 import json
+import os
 
 import torch
 import torch.nn.functional as F
 from huggingface_hub import hf_hub_download
 from safetensors import safe_open
+
+from utils import retry_call
 
 REPO = "google/gemma-scope-2-4b-it"
 
@@ -17,16 +20,25 @@ def _subfolder(layer, width, l0="medium"):
 def load_sae(layer, width="16k", l0="medium", cache_dir=None):
     """Load full SAE weights and config."""
     subfolder = _subfolder(layer, width, l0)
-    try:
-        params_path = hf_hub_download(
-            REPO, f"{subfolder}/params.safetensors", cache_dir=cache_dir
-        )
-        config_path = hf_hub_download(
-            REPO, f"{subfolder}/config.json", cache_dir=cache_dir
-        )
-    except Exception as e:
-        print(f"  [SKIP] {subfolder}: {e}")
-        return None, None
+    local_only = os.environ.get("HF_LOCAL_ONLY", "0") == "1"
+    params_path = retry_call(
+        lambda: hf_hub_download(
+            REPO,
+            f"{subfolder}/params.safetensors",
+            cache_dir=cache_dir,
+            local_files_only=local_only,
+        ),
+        name=f"download SAE params {subfolder}",
+    )
+    config_path = retry_call(
+        lambda: hf_hub_download(
+            REPO,
+            f"{subfolder}/config.json",
+            cache_dir=cache_dir,
+            local_files_only=local_only,
+        ),
+        name=f"download SAE config {subfolder}",
+    )
     with open(config_path) as f:
         config = json.load(f)
     weights = {}
@@ -39,8 +51,15 @@ def load_sae(layer, width="16k", l0="medium", cache_dir=None):
 def load_decoder_direction(layer, width, latent_id, cache_dir=None):
     """Load a single SAE decoder direction w_dec[latent_id]."""
     subfolder = _subfolder(layer, width)
-    params_path = hf_hub_download(
-        REPO, f"{subfolder}/params.safetensors", cache_dir=cache_dir
+    local_only = os.environ.get("HF_LOCAL_ONLY", "0") == "1"
+    params_path = retry_call(
+        lambda: hf_hub_download(
+            REPO,
+            f"{subfolder}/params.safetensors",
+            cache_dir=cache_dir,
+            local_files_only=local_only,
+        ),
+        name=f"download decoder direction {subfolder}",
     )
     with safe_open(params_path, framework="pt") as f:
         w_dec = f.get_tensor("w_dec")
