@@ -12,12 +12,14 @@ from transformers import (
     Gemma3ForConditionalGeneration,
 )
 
-DEFAULT_WEBSHOP_URL = "http://100.97.124.94:3000"
+from config import env_flag, env_str
+
 MODEL_PRESETS = {
     "gemma1b": "google/gemma-3-1b-it",
     "gemma4b": "google/gemma-3-4b-it",
 }
-DEFAULT_MODEL = MODEL_PRESETS["gemma4b"]
+DEFAULT_WEBSHOP_URL = env_str("WEBSHOP_URL")
+DEFAULT_MODEL = env_str("MODEL")
 
 
 def retry_call(fn, *, attempts=3, delay=2.0, name="operation"):
@@ -139,19 +141,19 @@ def parse_dtype(dtype_name):
 
 
 def model_load_dtype():
-    return parse_dtype(os.environ.get("MODEL_DTYPE", "float32"))
+    return parse_dtype(env_str("MODEL_DTYPE"))
 
 
 def model_device_map():
     if not torch.cuda.is_available():
         return None
-    model_device = os.environ.get("MODEL_DEVICE", "cuda:0")
+    model_device = env_str("MODEL_DEVICE")
     return {"": model_device}
 
 
 def load_model_and_tokenizer(model_name):
     model_name = str(resolve_model_name(model_name))
-    local_only = os.environ.get("HF_LOCAL_ONLY", "0") == "1"
+    local_only = env_flag("HF_LOCAL_ONLY")
     tokenizer = retry_call(
         lambda: AutoProcessor.from_pretrained(model_name, local_files_only=local_only),
         name=f"load processor {model_name}",
@@ -176,7 +178,9 @@ def get_model_device(model):
     try:
         return next(model.parameters()).device
     except StopIteration:
-        return torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+        return torch.device(
+            env_str("MODEL_DEVICE") if torch.cuda.is_available() else "cpu"
+        )
 
 
 def get_num_layers(model):

@@ -4,7 +4,9 @@ import requests
 from bs4 import BeautifulSoup
 from bs4.element import Comment
 
-WEBSHOP_URL = "http://100.97.124.94:3000"
+from config import env_str
+
+WEBSHOP_URL = env_str("WEBSHOP_URL")
 
 
 class WebshopUnavailable(RuntimeError):

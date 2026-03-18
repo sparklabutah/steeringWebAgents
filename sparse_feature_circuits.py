@@ -15,11 +15,9 @@ Three phases:
 Metric: m = logP(think) - max(logP(search), logP(click))
 
 Usage:
-  python sparse_feature_circuits.py --phase nodes --layers 17
-  python sparse_feature_circuits.py --phase nodes --layers 9 17 22 29
-  python sparse_feature_circuits.py --phase edges --node-results results/circuits/nodes_65k.pt
-  python sparse_feature_circuits.py --phase validate --node-results results/circuits/nodes_65k.pt
-  python sparse_feature_circuits.py --phase all
+  python sparse_feature_circuits.py --phase "$CIRCUIT_PHASE"
+  python sparse_feature_circuits.py --layers 17
+  python sparse_feature_circuits.py --node-results "$NODE_RESULTS"
   python sparse_feature_circuits.py --test-gradient
 """
 
@@ -32,6 +30,14 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from config import (
+    env_float,
+    env_int,
+    env_int_list,
+    env_opt_int,
+    env_opt_path,
+    env_str,
+)
 from sae import jumprelu_encode, load_sae, sae_decode
 from utils import (
     DEFAULT_MODEL,
@@ -43,8 +49,6 @@ from utils import (
     get_model_layers,
     load_model_and_tokenizer,
 )
-
-SAE_LAYERS = [9, 17, 22, 29]
 
 
 def get_decision_token_ids(tokenizer):
@@ -1038,51 +1042,61 @@ def main():
         description="Sparse feature circuit discovery (Marks et al. 2025)"
     )
     parser.add_argument(
-        "--phase", choices=["nodes", "edges", "validate", "all"], default="all"
+        "--phase",
+        choices=["nodes", "edges", "validate", "all"],
+        default=env_str("CIRCUIT_PHASE"),
     )
-    parser.add_argument("--data", default="results/sae_experiment/sae_dataset.pt")
-    parser.add_argument("--width", default="65k")
-    parser.add_argument("--l0", default="medium")
-    parser.add_argument("--cache-dir", default=os.path.expanduser("~/hf_cache"))
+    parser.add_argument("--data", default=env_opt_path("CIRCUIT_DATA"))
+    parser.add_argument("--width", default=env_str("WIDTH"))
+    parser.add_argument("--l0", default=env_str("L0"))
+    parser.add_argument("--cache-dir", default=env_opt_path("CACHE_DIR"))
     parser.add_argument("--model", default=DEFAULT_MODEL)
-    parser.add_argument("--out-dir", default="results/circuits")
+    parser.add_argument("--out-dir", default=env_opt_path("CIRCUITS_OUT"))
     parser.add_argument(
-        "--top-n", type=int, default=20, help="Top features to display per layer"
+        "--top-n",
+        type=int,
+        default=env_int("TOP_N"),
+        help="Top features to display per layer",
     )
     parser.add_argument(
-        "--edge-top-k", type=int, default=50, help="Top-k features per layer for edges"
+        "--edge-top-k",
+        type=int,
+        default=env_int("EDGE_TOP_K"),
+        help="Top-k features per layer for edges",
     )
-    parser.add_argument("--max-samples", type=int, default=None)
+    parser.add_argument("--max-samples", type=int, default=env_opt_int("MAX_SAMPLES"))
     parser.add_argument(
-        "--node-results", default=None, help="Path to nodes .pt file (skip node phase)"
+        "--node-results",
+        default=env_opt_path("NODE_RESULTS"),
+        help="Path to nodes .pt file (skip node phase)",
     )
     parser.add_argument(
         "--layers",
         type=int,
         nargs="+",
-        default=None,
-        help="SAE layers (default: 9 17 22 29)",
+        default=env_int_list("SAE_LAYERS"),
+        help="SAE layers",
     )
     parser.add_argument(
         "--circuit-sizes",
         type=int,
         nargs="+",
-        default=None,
-        help="Top-k sizes for validation (default: 5 10 20 50 100)",
+        default=env_int_list("CIRCUIT_SIZES"),
+        help="Top-k sizes for validation",
     )
     parser.add_argument(
         "--val-split",
         type=float,
-        default=0.0,
-        help="Fraction of samples held out for validation (default: 0 = use all for both)",
+        default=env_float("VAL_SPLIT"),
+        help="Fraction of samples held out for validation",
     )
     parser.add_argument(
-        "--seed", type=int, default=42, help="Random seed for val split"
+        "--seed", type=int, default=env_int("SEED"), help="Random seed for val split"
     )
     parser.add_argument(
         "--checkpoint-every",
         type=int,
-        default=25,
+        default=env_int("CHECKPOINT_EVERY"),
         help="Save resumable checkpoints every N samples (0 disables)",
     )
     parser.add_argument("--test-gradient", action="store_true")
@@ -1092,7 +1106,7 @@ def main():
         test_gradient_flow()
         return
 
-    layers = args.layers or SAE_LAYERS
+    layers = args.layers
 
     print(f"[DATA] Loading from {args.data}...")
     all_samples = load_data(args.data, args.max_samples)
@@ -1121,7 +1135,9 @@ def main():
         val_samples = all_samples
         print("[SPLIT] No split — using all samples for both discovery and validation")
 
-    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+    device = torch.device(
+        env_str("MODEL_DEVICE") if torch.cuda.is_available() else "cpu"
+    )
     print(f"[MODEL] Loading {args.model} (device={device})...")
     model_name, tokenizer, model = load_model_and_tokenizer(args.model)
     model.eval()

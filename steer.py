@@ -11,6 +11,7 @@ from collections import defaultdict
 import numpy as np
 import torch
 
+from config import env_int, env_opt_float, env_opt_int, env_opt_path, env_opt_str
 from sae import load_decoder_direction
 from steering import make_multi_steering_hook, make_steering_hook
 from utils import (
@@ -127,8 +128,8 @@ def run_episode_multi(
     session_id,
     directions_by_layer,
     alpha,
-    max_steps=15,
-    max_new_tokens=64,
+    max_steps=None,
+    max_new_tokens=None,
 ):
     """Run one WebShop ReAct episode with multi-feature, multi-layer steering.
 
@@ -136,6 +137,10 @@ def run_episode_multi(
         directions_by_layer: dict[layer_idx] -> list of (direction, alpha_multiplier, key, norm)
         alpha: base alpha (scaled by each feature's alpha_multiplier)
     """
+    if max_steps is None:
+        max_steps = env_int("MAX_STEPS")
+    if max_new_tokens is None:
+        max_new_tokens = env_int("MAX_NEW_TOKENS")
     action = "reset"
     prompt = ""
     steps = []
@@ -320,6 +325,7 @@ def run_experiment(
 
 
 def main():
+    default_alphas = env_opt_str("ALPHAS")
     parser = argparse.ArgumentParser(description="SAE steering experiments on WebShop")
     parser.add_argument(
         "--latent", type=str, help="Single latent key (e.g. L17_65k_1234)"
@@ -331,26 +337,35 @@ def main():
         "(alpha after colon is multiplier, scaled by --alphas)",
     )
     parser.add_argument("--name", type=str, default=None)
-    parser.add_argument("--episodes", type=int, default=10)
+    parser.add_argument("--episodes", type=int, default=env_opt_int("EPISODES"))
     parser.add_argument(
         "--alphas",
         type=str,
-        required=True,
+        default=default_alphas,
         help="Comma-separated alpha sweep values",
     )
-    parser.add_argument(
-        "--cache-dir", type=str, default=os.path.expanduser("~/hf_cache")
-    )
-    parser.add_argument("--out-dir", type=str, default="results/sae_steering")
+    parser.add_argument("--cache-dir", type=str, default=env_opt_path("CACHE_DIR"))
+    parser.add_argument("--out-dir", type=str, default=env_opt_path("STEER_OUT"))
     parser.add_argument("--url", type=str, default=DEFAULT_WEBSHOP_URL)
     parser.add_argument("--model", type=str, default=DEFAULT_MODEL)
-    parser.add_argument("--max-steps", type=int, default=15)
-    parser.add_argument("--max-new-tokens", type=int, default=64)
-    parser.add_argument("--start-episode", type=int, default=0)
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--node-results", type=str, default=None)
+    parser.add_argument("--max-steps", type=int, default=env_int("MAX_STEPS"))
+    parser.add_argument("--max-new-tokens", type=int, default=env_int("MAX_NEW_TOKENS"))
+    parser.add_argument(
+        "--start-episode", type=int, default=env_int("STEER_START_EPISODE")
+    )
+    parser.add_argument("--seed", type=int, default=env_int("SEED"))
+    parser.add_argument(
+        "--node-results", type=str, default=env_opt_path("NODE_RESULTS")
+    )
     parser.add_argument("--alpha-percent", type=float, default=None)
     args = parser.parse_args()
+
+    if args.episodes is None:
+        parser.error("Set EPISODES in .env or pass --episodes")
+    if not args.alphas:
+        parser.error("Set ALPHAS in .env or pass --alphas")
+    if args.alpha_percent is None and args.node_results:
+        args.alpha_percent = env_opt_float("ALPHA_PERCENT")
 
     set_url(args.url)
     set_determinism(args.seed)

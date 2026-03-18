@@ -4,7 +4,7 @@ Runs the ReAct loop and extracts hidden states from all transformer layers
 at each decision point. Output: one .pt file per step in the output directory.
 
 Usage:
-  python collect_data.py --episodes 40 --out data
+  python collect_data.py --episodes "$EPISODES" --out "$COLLECT_OUT"
 """
 
 import argparse
@@ -15,6 +15,7 @@ import warnings
 import requests
 import torch
 
+from config import env_flag, env_int, env_opt_int, env_opt_path
 from utils import (
     DEFAULT_MODEL,
     DEFAULT_WEBSHOP_URL,
@@ -85,10 +86,16 @@ def collect(
     out_dir,
     webshop_url,
     model_name,
-    start_episode=0,
-    max_new_tokens=100,
-    save_hidden_states=False,
+    start_episode=None,
+    max_new_tokens=None,
+    save_hidden_states=None,
 ):
+    if start_episode is None:
+        start_episode = env_int("COLLECT_START_EPISODE")
+    if max_new_tokens is None:
+        max_new_tokens = env_int("MAX_NEW_TOKENS")
+    if save_hidden_states is None:
+        save_hidden_states = env_flag("SAVE_HIDDEN_STATES")
     set_url(webshop_url)
     os.makedirs(out_dir, exist_ok=True)
     env = WebshopEnv()
@@ -193,14 +200,20 @@ def collect(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--episodes", type=int, default=None)
-    parser.add_argument("--out", type=str, default="data")
+    parser.add_argument("--episodes", type=int, default=env_opt_int("EPISODES"))
+    parser.add_argument("--out", type=str, default=env_opt_path("COLLECT_OUT"))
     parser.add_argument("--url", type=str, default=DEFAULT_WEBSHOP_URL)
     parser.add_argument("--model", type=str, default=DEFAULT_MODEL)
-    parser.add_argument("--max-probe", type=int, default=5000)
-    parser.add_argument("--start-episode", type=int, default=0)
-    parser.add_argument("--max-new-tokens", type=int, default=100)
-    parser.add_argument("--save-hidden-states", action="store_true")
+    parser.add_argument("--max-probe", type=int, default=env_int("COLLECT_MAX_PROBE"))
+    parser.add_argument(
+        "--start-episode", type=int, default=env_int("COLLECT_START_EPISODE")
+    )
+    parser.add_argument("--max-new-tokens", type=int, default=env_int("MAX_NEW_TOKENS"))
+    parser.add_argument(
+        "--save-hidden-states",
+        action="store_true",
+        default=env_flag("SAVE_HIDDEN_STATES"),
+    )
     args = parser.parse_args()
 
     episodes = args.episodes

@@ -24,36 +24,31 @@ huggingface-cli login
 ```
 
 ## Run Everything
-Set WebShop URL at `run_all.sh`
+Set runtime values in `.env`, then run the pipeline.
 
 ```bash
 chmod +x run_all.sh
 ./run_all.sh
 ```
 
-## Optional Environment Overrides
+## Config
 
 ```bash
-WEBSHOP_URL=http://YOUR_SERVER:3000 ./run_all.sh
-EPISODES=500 ./run_all.sh
-MODEL=gemma4b ./run_all.sh
-PYTHON_BIN=python ./run_all.sh
-ALPHA_PERCENT=50 ./run_all.sh
-ALPHAS=1,-1 ./run_all.sh
-MODEL_DTYPE=float32 MODEL_DEVICE=cuda:0 ./run_all.sh
-HF_LOCAL_ONLY=1 ./run_all.sh
-SAVE_HIDDEN_STATES=1 ./run_all.sh
-CHECKPOINT_EVERY=25 ./run_all.sh
-SINGLE_TOP_K=3 ./run_all.sh
-SINGLE_LATENTS=LAYER_WIDTH_ID,LAYER_WIDTH_ID ./run_all.sh
-PRESETS=path,hub,compare_hub,compare_broadcast,compare_path ./run_all.sh
-RUN_COLLECT=0 RUN_CIRCUITS=0 RUN_STEERING=1 ./run_all.sh
-RUN_ID=my_run ./run_all.sh
+WEBSHOP_URL=<webshop url>
+EPISODES=<blank for auto-detect>
+MODEL=<model alias or hf id>
+ALPHA_PERCENT=<percent>
+ALPHAS=<comma-separated sweep>
+SAE_LAYERS=<comma-separated layers>
 ```
+
+- `.env` is the runtime source of truth for WebShop URL, episode count, model/device, steering sweep, circuit settings, and output roots.
+- `EPISODES=` blank keeps auto-detection in `run_all.sh` and `collect_data.py`.
+- Shell environment variables still override `.env` for one-off runs.
 
 ## Reliability Notes
 
-- Default model dtype is `float32` (`MODEL_DTYPE`) for this branch.
+- Model dtype follows `MODEL_DTYPE` from `.env`.
 - Collection writes per-step `.pt` files atomically and drops `hidden_states` unless `SAVE_HIDDEN_STATES=1`.
 - Circuit discovery writes resumable checkpoints every `CHECKPOINT_EVERY` samples.
 - Steering runs one shared `alpha=0` baseline, then resumes nonzero alphas from existing `results.json` files.

@@ -4,56 +4,57 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
-PYTHON_BIN="${PYTHON_BIN:-python}"
-WEBSHOP_URL="${WEBSHOP_URL:-http://100.97.124.94:3000}"
-MODEL="${MODEL:-gemma4b}"
-MODEL_DTYPE="${MODEL_DTYPE:-float32}"
-MODEL_DEVICE="${MODEL_DEVICE:-cuda:0}"
-HF_LOCAL_ONLY="${HF_LOCAL_ONLY:-0}"
-WIDTH="${WIDTH:-65k}"
-TOP_N="${TOP_N:-20}"
-EDGE_TOP_K="${EDGE_TOP_K:-50}"
-VAL_SPLIT="${VAL_SPLIT:-0.3}"
-SEED="${SEED:-42}"
-MAX_NEW_TOKENS="${MAX_NEW_TOKENS:-64}"
-ALPHAS="${ALPHAS:-1,-1}"
-ALPHA_PERCENT="${ALPHA_PERCENT:-50}"
-SINGLE_TOP_K="${SINGLE_TOP_K:-3}"
-SINGLE_LATENTS="${SINGLE_LATENTS:-}"
-PRESETS="${PRESETS:-path,hub,antagonist,compare_hub,compare_broadcast,compare_path}"
-RUN_COLLECT="${RUN_COLLECT:-1}"
-RUN_CIRCUITS="${RUN_CIRCUITS:-1}"
-RUN_STEERING="${RUN_STEERING:-1}"
-RUN_ID="${RUN_ID:-run_$(date +%Y%m%d_%H%M%S)}"
-COLLECT_START_EPISODE="${COLLECT_START_EPISODE:-0}"
-STEER_START_EPISODE="${STEER_START_EPISODE:-0}"
-SAVE_HIDDEN_STATES="${SAVE_HIDDEN_STATES:-0}"
-CHECKPOINT_EVERY="${CHECKPOINT_EVERY:-25}"
+ENV_FILE="${ROOT_DIR}/.env"
+if [[ ! -f "$ENV_FILE" ]]; then
+  echo "[ERROR] Missing .env at ${ENV_FILE}" >&2
+  exit 1
+fi
 
-DATA_ROOT="${DATA_ROOT:-data}"
-RESULTS_ROOT="${RESULTS_ROOT:-results}"
-DATA_DIR="${DATA_DIR:-${DATA_ROOT}/${RUN_ID}}"
-RESULTS_DIR="${RESULTS_DIR:-${RESULTS_ROOT}/${RUN_ID}}"
+set -a
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+set +a
+
+required_vars=(
+  PYTHON_BIN WEBSHOP_URL MODEL MODEL_DTYPE MODEL_DEVICE HF_LOCAL_ONLY
+  WIDTH L0 SAE_LAYERS TOP_N EDGE_TOP_K VAL_SPLIT SEED MAX_NEW_TOKENS MAX_STEPS
+  ALPHAS ALPHA_PERCENT SINGLE_TOP_K PRESETS RUN_COLLECT RUN_CIRCUITS RUN_STEERING
+  COLLECT_MAX_PROBE COLLECT_MISS_LIMIT COLLECT_START_EPISODE STEER_START_EPISODE
+  SAVE_HIDDEN_STATES CHECKPOINT_EVERY DATA_ROOT RESULTS_ROOT CIRCUIT_PHASE CACHE_DIR
+)
+for var in "${required_vars[@]}"; do
+  if [[ -z "${!var:-}" ]]; then
+    echo "[ERROR] Missing ${var} in .env or environment" >&2
+    exit 1
+  fi
+done
+
+if [[ -z "${RUN_ID:-}" ]]; then
+  RUN_ID="run_$(date +%Y%m%d_%H%M%S)"
+fi
+
+DATA_DIR="${DATA_ROOT}/${RUN_ID}"
+RESULTS_DIR="${RESULTS_ROOT}/${RUN_ID}"
 LOG_DIR="${RESULTS_DIR}/logs"
 CIRCUITS_DIR="${RESULTS_DIR}/circuits_full"
 STEER_DIR="${RESULTS_DIR}/sae_steering"
 
-read -r -a LAYERS_ARR <<< "${LAYERS:-9 17 22 29}"
-
-export MODEL_DTYPE MODEL_DEVICE HF_LOCAL_ONLY
+IFS=',' read -r -a LAYERS_ARR <<< "$SAE_LAYERS"
 
 mkdir -p "$DATA_DIR" "$LOG_DIR" "$CIRCUITS_DIR" "$STEER_DIR"
 
 if [[ -z "${EPISODES:-}" ]]; then
-  EPISODES="$(WEBSHOP_URL="$WEBSHOP_URL" "$PYTHON_BIN" - <<'PY'
+  EPISODES="$(WEBSHOP_URL="$WEBSHOP_URL" COLLECT_MAX_PROBE="$COLLECT_MAX_PROBE" COLLECT_MISS_LIMIT="$COLLECT_MISS_LIMIT" "$PYTHON_BIN" - <<'PY'
 import os
 import re
 import requests
 
-url = os.environ.get("WEBSHOP_URL", "http://100.97.124.94:3000")
+url = os.environ["WEBSHOP_URL"]
+max_probe = int(os.environ["COLLECT_MAX_PROBE"])
+miss_limit = int(os.environ["COLLECT_MISS_LIMIT"])
 last_valid = -1
 misses = 0
-for i in range(5000):
+for i in range(max_probe):
     try:
         r = requests.get(f"{url}/fixed_{i}", timeout=10)
         ok = r.status_code == 200 and bool(re.search(r"Instruction:\s*<br>", r.text))
@@ -65,7 +66,7 @@ for i in range(5000):
         continue
     if last_valid >= 0:
         misses += 1
-        if misses >= 5:
+        if misses >= miss_limit:
             break
 if last_valid < 0:
     raise SystemExit("No valid fixed_* tasks found")
@@ -110,11 +111,12 @@ if [[ "$RUN_COLLECT" == "1" ]]; then
   collect_args=(
     "$PYTHON_BIN" collect_data.py
     --episodes "$EPISODES"
-    --start-episode "$COLLECT_START_EPISODE"
-    --out "$DATA_DIR"
-    --model "$MODEL"
-    --max-new-tokens "$MAX_NEW_TOKENS"
-    --url "$WEBSHOP_URL"
+      --start-episode "$COLLECT_START_EPISODE"
+      --out "$DATA_DIR"
+      --model "$MODEL"
+      --max-new-tokens "$MAX_NEW_TOKENS"
+      --max-probe "$COLLECT_MAX_PROBE"
+      --url "$WEBSHOP_URL"
   )
   if [[ "$SAVE_HIDDEN_STATES" == "1" ]]; then
     collect_args+=(--save-hidden-states)
@@ -133,10 +135,12 @@ if [[ "$RUN_CIRCUITS" == "1" ]]; then
   else
     run_step 02_circuit_discovery \
       "$PYTHON_BIN" sparse_feature_circuits.py \
-      --phase all \
+      --phase "$CIRCUIT_PHASE" \
       --data "$DATA_DIR" \
       --model "$MODEL" \
       --width "$WIDTH" \
+      --l0 "$L0" \
+      --cache-dir "$CACHE_DIR" \
       --layers "${LAYERS_ARR[@]}" \
       --edge-top-k "$EDGE_TOP_K" \
       --top-n "$TOP_N" \
@@ -207,6 +211,8 @@ if [[ "$RUN_STEERING" == "1" ]]; then
     --seed "$SEED" \
     --model "$MODEL" \
     --url "$WEBSHOP_URL" \
+    --cache-dir "$CACHE_DIR" \
+    --max-steps "$MAX_STEPS" \
     --max-new-tokens "$MAX_NEW_TOKENS" \
     --out-dir "${STEER_DIR}/baseline_shared"
 fi
@@ -224,6 +230,8 @@ if [[ "$RUN_STEERING" == "1" && -n "$NONZERO_ALPHAS" ]]; then
       --seed "$SEED" \
       --model "$MODEL" \
       --url "$WEBSHOP_URL" \
+      --cache-dir "$CACHE_DIR" \
+      --max-steps "$MAX_STEPS" \
       --max-new-tokens "$MAX_NEW_TOKENS" \
       --out-dir "${STEER_DIR}/single_latents"
   done
@@ -324,6 +332,8 @@ if [[ "$RUN_STEERING" == "1" && -n "$NONZERO_ALPHAS" ]]; then
       --seed "$SEED" \
       --model "$MODEL" \
       --url "$WEBSHOP_URL" \
+      --cache-dir "$CACHE_DIR" \
+      --max-steps "$MAX_STEPS" \
       --max-new-tokens "$MAX_NEW_TOKENS" \
       --out-dir "${STEER_DIR}/${preset}"
   done

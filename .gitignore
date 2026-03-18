@@ -1,5 +1,5 @@
 # Agent / tool internals
-.sisyphus/
+.opencode/
 
 # WebShop server checkout
 WebShop/
@@ -30,6 +30,3 @@ tmp/
 __pycache__/
 *.py[cod]
 .ruff_cache/
-
-# Environment / secrets
-.env

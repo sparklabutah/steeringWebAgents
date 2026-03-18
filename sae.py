@@ -8,19 +8,23 @@ import torch.nn.functional as F
 from huggingface_hub import hf_hub_download
 from safetensors import safe_open
 
+from config import env_flag, env_path, env_str
 from utils import retry_call
 
 REPO = "google/gemma-scope-2-4b-it"
 
 
-def _subfolder(layer, width, l0="medium"):
+def _subfolder(layer, width, l0):
     return f"resid_post/layer_{layer}_width_{width}_l0_{l0}"
 
 
-def load_sae(layer, width="16k", l0="medium", cache_dir=None):
+def load_sae(layer, width=None, l0=None, cache_dir=None):
     """Load full SAE weights and config."""
+    width = width or env_str("WIDTH")
+    l0 = l0 or env_str("L0")
+    cache_dir = cache_dir or env_path("CACHE_DIR")
     subfolder = _subfolder(layer, width, l0)
-    local_only = os.environ.get("HF_LOCAL_ONLY", "0") == "1"
+    local_only = env_flag("HF_LOCAL_ONLY")
     params_path = retry_call(
         lambda: hf_hub_download(
             REPO,
@@ -50,8 +54,9 @@ def load_sae(layer, width="16k", l0="medium", cache_dir=None):
 
 def load_decoder_direction(layer, width, latent_id, cache_dir=None):
     """Load a single SAE decoder direction w_dec[latent_id]."""
-    subfolder = _subfolder(layer, width)
-    local_only = os.environ.get("HF_LOCAL_ONLY", "0") == "1"
+    cache_dir = cache_dir or env_path("CACHE_DIR")
+    subfolder = _subfolder(layer, width, env_str("L0"))
+    local_only = env_flag("HF_LOCAL_ONLY")
     params_path = retry_call(
         lambda: hf_hub_download(
             REPO,
