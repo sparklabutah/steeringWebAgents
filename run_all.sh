@@ -70,11 +70,6 @@ fi
 echo "[INIT] EPISODES=${EPISODES} MODEL=${MODEL} URL=${WEBSHOP_URL}"
 echo "[INIT] RUN_ID=${RUN_ID}"
 
-if [[ "$WIDTH" != "65k" && -n "$PRESETS" ]]; then
-  echo "[ERROR] Built-in feature specs are defined only for WIDTH=65k" >&2
-  exit 1
-fi
-
 run_step() {
   local name="$1"
   shift
@@ -175,6 +170,7 @@ if [[ "$RUN_STEERING" == "1" ]]; then
       --alpha-percent "$ALPHA_PERCENT" \
       --seed "$SEED" \
       --model "$MODEL" \
+      --url "$WEBSHOP_URL" \
       --max-new-tokens "$MAX_NEW_TOKENS" \
       --out-dir "${STEER_DIR}/single_latents"
   done
@@ -186,29 +182,77 @@ if [[ -n "$PRESETS" ]]; then
 fi
 
 feature_spec_for_preset() {
-  case "$1" in
-    path)
-      printf '%s' 'L17_65k_1620,L22_65k_1224,L29_65k_1620'
-      ;;
-    hub)
-      printf '%s' 'L22_65k_109,L22_65k_1224,L22_65k_2255,L22_65k_2379'
-      ;;
-    antagonist)
-      printf '%s' 'L22_65k_2255,L22_65k_2379,L22_65k_109,L22_65k_1886:-100'
-      ;;
-    compare_hub)
-      printf '%s' 'L22_65k_2255'
-      ;;
-    compare_broadcast)
-      printf '%s' 'L17_65k_14814'
-      ;;
-    compare_path)
-      printf '%s' 'L17_65k_1620,L22_65k_1224,L29_65k_1620'
-      ;;
-    *)
-      return 1
-      ;;
-  esac
+  PRESET_NAME="$1" WIDTH="$WIDTH" CIRCUITS_DIR="$CIRCUITS_DIR" SINGLE_TOP_K="$SINGLE_TOP_K" "$PYTHON_BIN" - <<'PY'
+import os
+import torch
+
+name = os.environ["PRESET_NAME"]
+width = os.environ["WIDTH"]
+circuits_dir = os.environ["CIRCUITS_DIR"]
+
+nodes = torch.load(os.path.join(circuits_dir, f"nodes_{width}.pt"), weights_only=False)["node_results"]
+edges_payload = torch.load(os.path.join(circuits_dir, f"edges_{width}.pt"), weights_only=False)
+edge_means = edges_payload["edge_means"]
+top_features = edges_payload["top_features"]
+layers = edges_payload["layers"]
+
+singles = []
+for layer, result in nodes.items():
+    ie = result["ie_abs_mean"]
+    ranked = ie.argsort(descending=True)
+    for idx in ranked[:10].tolist():
+        singles.append((ie[idx].item(), f"L{layer}_{width}_{idx}"))
+singles.sort(key=lambda x: x[0], reverse=True)
+broadcast = singles[0][1]
+
+best_chain = None
+best_chain_score = None
+hub_layer = None
+hub_scores = None
+for i in range(len(layers) - 2):
+    la, lb, lc = layers[i], layers[i + 1], layers[i + 2]
+    if (la, lb) not in edge_means or (lb, lc) not in edge_means:
+        continue
+    m1 = edge_means[(la, lb)].abs()
+    m2 = edge_means[(lb, lc)].abs()
+    in_vals, in_idx = m1.max(dim=0)
+    out_vals, out_idx = m2.max(dim=1)
+    scores = in_vals + out_vals
+    j = int(scores.argmax().item())
+    score = float(scores[j].item())
+    if best_chain_score is None or score > best_chain_score:
+        a = int(top_features[la][int(in_idx[j].item())].item())
+        b = int(top_features[lb][j].item())
+        c = int(top_features[lc][int(out_idx[j].item())].item())
+        best_chain = [f"L{la}_{width}_{a}", f"L{lb}_{width}_{b}", f"L{lc}_{width}_{c}"]
+        best_chain_score = score
+        hub_layer = lb
+        hub_scores = scores
+
+if best_chain is None:
+    raise SystemExit("Could not derive path circuit from edges")
+
+hub_rank = hub_scores.argsort(descending=True)
+hub_features = [f"L{hub_layer}_{width}_{int(top_features[hub_layer][int(i.item())].item())}" for i in hub_rank[:4]]
+
+ie_mean = nodes[hub_layer]["ie_mean"]
+ranked = nodes[hub_layer]["ranked"].tolist()
+think_feats = [f"L{hub_layer}_{width}_{idx}" for idx in ranked if float(ie_mean[idx].item()) > 0][:3]
+act_feat = next((f"L{hub_layer}_{width}_{idx}:-1" for idx in ranked if float(ie_mean[idx].item()) < 0), None)
+
+specs = {
+    "path": ",".join(best_chain),
+    "hub": ",".join(hub_features),
+    "antagonist": ",".join(think_feats + ([act_feat] if act_feat else [])),
+    "compare_hub": hub_features[0],
+    "compare_broadcast": broadcast,
+    "compare_path": ",".join(best_chain),
+}
+
+if name not in specs:
+    raise SystemExit(f"Unknown preset: {name}")
+print(specs[name])
+PY
 }
 
 if [[ "$RUN_STEERING" == "1" ]]; then
@@ -226,6 +270,7 @@ if [[ "$RUN_STEERING" == "1" ]]; then
       --alpha-percent "$ALPHA_PERCENT" \
       --seed "$SEED" \
       --model "$MODEL" \
+      --url "$WEBSHOP_URL" \
       --max-new-tokens "$MAX_NEW_TOKENS" \
       --out-dir "${STEER_DIR}/${preset}"
   done

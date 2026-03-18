@@ -269,18 +269,6 @@ def run_node_phase(args, model, tokenizer, saes, samples, think_id, act_ids, dev
                 f"  {r + 1:>4} {idx:>8} {nr['ie_abs_mean'][idx]:>10.6f} {nr['ie_mean'][idx]:>+10.6f} {nr['z_mean'][idx]:>8.3f} {sign:>6}"
             )
 
-    # Validation: check known causal (L17#14814) and epiphenomenal (L29#13994) latents
-    for l, target, expect in [(17, 14814, "high"), (29, 13994, "low")]:
-        if l not in node_results:
-            continue
-        ranked_list = node_results[l]["ranked"].tolist()
-        if target in ranked_list:
-            pos = ranked_list.index(target) + 1
-            val = node_results[l]["ie_abs_mean"][target].item()
-            print(
-                f"[VALIDATION] L{l}#{target}: rank={pos}/{n_latents[l]}, |IE|={val:.6f} (expect {expect})"
-            )
-
     # Save
     os.makedirs(args.out_dir, exist_ok=True)
     save_path = os.path.join(args.out_dir, f"nodes_{args.width}.pt")

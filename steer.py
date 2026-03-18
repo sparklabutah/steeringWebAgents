@@ -54,7 +54,7 @@ def set_determinism(seed):
 
 
 def parse_latent_key(key):
-    """Parse 'L17_65k_14814' -> (17, '65k', 14814)."""
+    """Parse 'LAYER_WIDTH_ID' keys like 'L17_65k_1234'."""
     parts = key.split("_")
     if len(parts) != 3 or not parts[0].startswith("L"):
         raise ValueError(
@@ -64,7 +64,7 @@ def parse_latent_key(key):
 
 
 def parse_features(features_str):
-    """Parse 'L17_65k_5002:100,L22_65k_2255:50' -> list of (latent_key, alpha)."""
+    """Parse 'L17_65k_1234:1,L22_65k_5678:-1' -> list of (latent_key, alpha)."""
     specs = []
     for part in features_str.split(","):
         part = part.strip()
@@ -313,12 +313,12 @@ def run_experiment(
 def main():
     parser = argparse.ArgumentParser(description="SAE steering experiments on WebShop")
     parser.add_argument(
-        "--latent", type=str, help="Single latent key (e.g. L17_65k_14814)"
+        "--latent", type=str, help="Single latent key (e.g. L17_65k_1234)"
     )
     parser.add_argument(
         "--features",
         type=str,
-        help="Multi-feature spec: L17_65k_5002:100,L22_65k_2255:50 "
+        help="Multi-feature spec: L17_65k_1234:1,L22_65k_5678:-1 "
         "(alpha after colon is multiplier, scaled by --alphas)",
     )
     parser.add_argument("--name", type=str, default=None)

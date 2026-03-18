@@ -40,7 +40,7 @@ PYTHON_BIN=python ./run_all.sh
 ALPHA_PERCENT=15 ./run_all.sh
 ALPHAS=1,0,-1 ./run_all.sh
 SINGLE_TOP_K=3 ./run_all.sh
-SINGLE_LATENTS=L17_65k_14814,L22_65k_2255 ./run_all.sh
+SINGLE_LATENTS=LAYER_WIDTH_ID,LAYER_WIDTH_ID ./run_all.sh
 PRESETS=path,hub,compare_hub,compare_broadcast,compare_path ./run_all.sh
 RUN_COLLECT=0 RUN_CIRCUITS=0 RUN_STEERING=1 ./run_all.sh
 RUN_ID=my_run ./run_all.sh
