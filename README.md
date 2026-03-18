@@ -1,0 +1,56 @@
+# ReAct Steering
+Steering WebAgents in a ReAct-like manner with SAE Circuits
+
+## Setup
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+## Hugging Face Models
+
+Download and authenticate for these gated models:
+
+- https://huggingface.co/google/gemma-3-4b-it
+- https://huggingface.co/google/gemma-scope-2-4b-it
+
+Login first:
+
+```bash
+huggingface-cli login
+```
+
+## Run Everything
+
+```bash
+chmod +x run_all.sh
+./run_all.sh
+```
+
+## Optional Environment Overrides
+
+```bash
+WEBSHOP_URL=http://YOUR_SERVER:3000 ./run_all.sh
+EPISODES=500 ./run_all.sh
+MODEL=gemma4b ./run_all.sh
+PYTHON_BIN=python ./run_all.sh
+ALPHA_PERCENT=15 ./run_all.sh
+ALPHAS=1,0,-1 ./run_all.sh
+SINGLE_TOP_K=3 ./run_all.sh
+SINGLE_LATENTS=L17_65k_14814,L22_65k_2255 ./run_all.sh
+PRESETS=path,hub,compare_hub,compare_broadcast,compare_path ./run_all.sh
+RUN_COLLECT=0 RUN_CIRCUITS=0 RUN_STEERING=1 ./run_all.sh
+RUN_ID=my_run ./run_all.sh
+```
+
+## Outputs
+
+```text
+data/<RUN_ID>/
+results/<RUN_ID>/circuits_full/
+results/<RUN_ID>/sae_steering/
+results/<RUN_ID>/logs/
+```

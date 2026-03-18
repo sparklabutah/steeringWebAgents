@@ -1,0 +1,35 @@
+# Agent / tool internals
+.sisyphus/
+
+# WebShop server checkout
+WebShop/
+
+# Local experiment outputs
+data/
+probes/
+results/
+*.log
+*.pt
+*.pkl
+*.bin
+*.safetensors
+
+# Generated eval artifacts
+gsm8k_results_*.json
+gsm8k_*.json
+qwen*_L*_a*_n*.json
+qwen*_L*_asweep_*.json
+gemma*_L*_a*_n*.json
+*_run.log
+eval_*.log
+sweep_*.log
+diagnose.log
+tmp/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.ruff_cache/
+
+# Environment / secrets
+.env
