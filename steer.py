@@ -242,7 +242,10 @@ def run_experiment(
     print(f"  Alphas: {alphas}")
     print(f"={'=' * 70}", flush=True)
 
-    directions_by_layer, all_keys = load_directions(feature_specs, cache_dir)
+    all_keys = [key for key, _ in feature_specs]
+    directions_by_layer = {}
+    if any(alpha != 0 for alpha in alphas):
+        directions_by_layer, all_keys = load_directions(feature_specs, cache_dir)
     layers = get_model_layers(model)
 
     exp_dir = os.path.join(out_dir, experiment_name)

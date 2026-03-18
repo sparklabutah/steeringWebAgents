@@ -24,6 +24,7 @@ huggingface-cli login
 ```
 
 ## Run Everything
+Set WebShop URL at `run_all.sh`
 
 ```bash
 chmod +x run_all.sh
@@ -37,8 +38,8 @@ WEBSHOP_URL=http://YOUR_SERVER:3000 ./run_all.sh
 EPISODES=500 ./run_all.sh
 MODEL=gemma4b ./run_all.sh
 PYTHON_BIN=python ./run_all.sh
-ALPHA_PERCENT=15 ./run_all.sh
-ALPHAS=1,0,-1 ./run_all.sh
+ALPHA_PERCENT=50 ./run_all.sh
+ALPHAS=1,-1 ./run_all.sh
 MODEL_DTYPE=float32 MODEL_DEVICE=cuda:0 ./run_all.sh
 HF_LOCAL_ONLY=1 ./run_all.sh
 SAVE_HIDDEN_STATES=1 ./run_all.sh
@@ -55,7 +56,7 @@ RUN_ID=my_run ./run_all.sh
 - Default model dtype is `float32` (`MODEL_DTYPE`) for this branch.
 - Collection writes per-step `.pt` files atomically and drops `hidden_states` unless `SAVE_HIDDEN_STATES=1`.
 - Circuit discovery writes resumable checkpoints every `CHECKPOINT_EVERY` samples.
-- Steering resumes completed alphas from existing `results.json` files.
+- Steering runs one shared `alpha=0` baseline, then resumes nonzero alphas from existing `results.json` files.
 - WebShop/Hugging Face outages now fail the run instead of silently producing invalid data.
 
 ## Outputs

@@ -16,8 +16,8 @@ EDGE_TOP_K="${EDGE_TOP_K:-50}"
 VAL_SPLIT="${VAL_SPLIT:-0.3}"
 SEED="${SEED:-42}"
 MAX_NEW_TOKENS="${MAX_NEW_TOKENS:-64}"
-ALPHAS="${ALPHAS:-1,0,-1}"
-ALPHA_PERCENT="${ALPHA_PERCENT:-15}"
+ALPHAS="${ALPHAS:-1,-1}"
+ALPHA_PERCENT="${ALPHA_PERCENT:-50}"
 SINGLE_TOP_K="${SINGLE_TOP_K:-3}"
 SINGLE_LATENTS="${SINGLE_LATENTS:-}"
 PRESETS="${PRESETS:-path,hub,antagonist,compare_hub,compare_broadcast,compare_path}"
@@ -77,6 +77,24 @@ fi
 echo "[INIT] EPISODES=${EPISODES} MODEL=${MODEL} URL=${WEBSHOP_URL}"
 echo "[INIT] RUN_ID=${RUN_ID}"
 echo "[INIT] MODEL_DTYPE=${MODEL_DTYPE} MODEL_DEVICE=${MODEL_DEVICE}"
+
+NONZERO_ALPHAS="$({
+  ALPHAS="$ALPHAS" "$PYTHON_BIN" - <<'PY'
+import os
+
+vals = []
+for raw in os.environ["ALPHAS"].split(","):
+    val = raw.strip()
+    if not val:
+        continue
+    if float(val) == 0:
+        continue
+    vals.append(val)
+print(",".join(vals))
+PY
+})"
+
+echo "[INIT] STEER_ALPHAS=${NONZERO_ALPHAS:-<none>} BASELINE_ALPHA=0"
 
 run_step() {
   local name="$1"
@@ -179,13 +197,28 @@ if [[ "$RUN_STEERING" == "1" ]]; then
 fi
 
 if [[ "$RUN_STEERING" == "1" ]]; then
+  run_step "steer_baseline_shared" \
+    "$PYTHON_BIN" steer.py \
+    --name baseline_shared \
+    --latent "${SINGLE_LATENTS_ARR[0]}" \
+    --episodes "$EPISODES" \
+    --start-episode "$STEER_START_EPISODE" \
+    --alphas "0" \
+    --seed "$SEED" \
+    --model "$MODEL" \
+    --url "$WEBSHOP_URL" \
+    --max-new-tokens "$MAX_NEW_TOKENS" \
+    --out-dir "${STEER_DIR}/baseline_shared"
+fi
+
+if [[ "$RUN_STEERING" == "1" && -n "$NONZERO_ALPHAS" ]]; then
   for latent in "${SINGLE_LATENTS_ARR[@]}"; do
     run_step "steer_${latent}" \
       "$PYTHON_BIN" steer.py \
       --latent "$latent" \
       --episodes "$EPISODES" \
       --start-episode "$STEER_START_EPISODE" \
-      --alphas "$ALPHAS" \
+      --alphas "$NONZERO_ALPHAS" \
       --node-results "${CIRCUITS_DIR}/nodes_${WIDTH}.pt" \
       --alpha-percent "$ALPHA_PERCENT" \
       --seed "$SEED" \
@@ -275,7 +308,7 @@ print(specs[name])
 PY
 }
 
-if [[ "$RUN_STEERING" == "1" ]]; then
+if [[ "$RUN_STEERING" == "1" && -n "$NONZERO_ALPHAS" ]]; then
   for preset in "${PRESETS_ARR[@]}"; do
     [[ -z "$preset" ]] && continue
     features="$(feature_spec_for_preset "$preset")"
@@ -285,7 +318,7 @@ if [[ "$RUN_STEERING" == "1" ]]; then
       --features "$features" \
       --episodes "$EPISODES" \
       --start-episode "$STEER_START_EPISODE" \
-      --alphas "$ALPHAS" \
+      --alphas "$NONZERO_ALPHAS" \
       --node-results "${CIRCUITS_DIR}/nodes_${WIDTH}.pt" \
       --alpha-percent "$ALPHA_PERCENT" \
       --seed "$SEED" \
