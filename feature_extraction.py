@@ -97,7 +97,7 @@ def load_transcoders(
     for layer in tqdm(layers, desc="Loading transcoders"):
         sae_id = transcoder_sae_id(layer, width, l0)
         # Load to CPU first (safetensors device string issue), then move
-        sae = SAE.from_pretrained(release=release, sae_id=sae_id, device="cpu")[0]
+        sae = SAE.from_pretrained(release=release, sae_id=sae_id, device="cpu")
         sae = sae.to(device)
         sae.eval()
         transcoders[layer] = sae
