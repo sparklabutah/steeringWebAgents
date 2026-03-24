@@ -7,10 +7,7 @@ import time
 from pathlib import Path
 
 import torch
-from transformers import (
-    AutoProcessor,
-    Gemma3ForConditionalGeneration,
-)
+from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from config import env_flag, env_str
 
@@ -154,13 +151,14 @@ def model_device_map():
 def load_model_and_tokenizer(model_name):
     model_name = str(resolve_model_name(model_name))
     local_only = env_flag("HF_LOCAL_ONLY")
-    tokenizer = retry_call(
-        lambda: AutoProcessor.from_pretrained(model_name, local_files_only=local_only),
-        name=f"load processor {model_name}",
-    )
     dtype = model_load_dtype()
+
+    tokenizer = retry_call(
+        lambda: AutoTokenizer.from_pretrained(model_name, local_files_only=local_only),
+        name=f"load tokenizer {model_name}",
+    )
     model = retry_call(
-        lambda: Gemma3ForConditionalGeneration.from_pretrained(
+        lambda: AutoModelForCausalLM.from_pretrained(
             model_name,
             torch_dtype=dtype,
             device_map=model_device_map(),

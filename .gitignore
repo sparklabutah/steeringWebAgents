@@ -1,11 +1,14 @@
 # Agent / tool internals
 .opencode/
+PLAN.md
+AGENTS.md
 
 # WebShop server checkout
 WebShop/
 
 # Local experiment outputs
 data/
+trajectories/
 probes/
 results/
 *.log
