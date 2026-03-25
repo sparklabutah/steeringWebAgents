@@ -24,6 +24,7 @@ from utils import (
     build_inputs,
     cleanup_memory,
     get_model_device,
+    get_model_layers,
     get_num_layers,
     load_model_and_tokenizer,
 )
@@ -69,6 +70,8 @@ class FeatureActivations:
     step_idx: int
     strategy: str
     action_type: str
+    raw_response: str
+    action_arg: str
     # Sparse activations per layer: {layer_idx: {feature_idx: activation_value}}
     activations: dict[int, dict[int, float]]
     # Metadata
@@ -124,9 +127,9 @@ class MLPInputCapture:
 
     def register(self, model):
         """Register hooks on all target MLP layers."""
+        layers_module = get_model_layers(model)
         for layer_idx in self.layers:
-            # Navigate to model.layers[layer_idx].mlp
-            mlp = model.model.layers[layer_idx].mlp
+            mlp = layers_module[layer_idx].mlp
             handle = mlp.register_forward_hook(self._make_hook(layer_idx))
             self.handles.append(handle)
 
@@ -192,6 +195,8 @@ def extract_features_single(
         step_idx=step["step_idx"],
         strategy=step["strategy"],
         action_type=step["action_type"],
+        raw_response=step["raw_response"],
+        action_arg=step["action_arg"],
         activations=activations,
         num_active=num_active,
     )
@@ -253,6 +258,21 @@ def print_summary_stats(features: list[FeatureActivations], layers: list[int]):
     if not features:
         return
 
+    # Per-layer top-3 latents by magnitude (aggregated across all steps)
+    print("\n[STATS] Top-3 latents per layer (by max magnitude across all steps):")
+    for layer in layers:
+        # Collect max activation per feature across all steps
+        feat_max: dict[int, float] = {}
+        for f in features:
+            layer_acts = f.activations.get(layer, {})
+            for feat_id, val in layer_acts.items():
+                if feat_id not in feat_max or val > feat_max[feat_id]:
+                    feat_max[feat_id] = val
+        # Sort by magnitude, take top 3
+        top3 = sorted(feat_max.items(), key=lambda x: -x[1])[:3]
+        top3_str = ", ".join(f"{fid}={val:.1f}" for fid, val in top3)
+        print(f"  Layer {layer}: {top3_str}")
+
     # Per-layer stats
     print("\n[STATS] Per-layer activation counts:")
     for layer in layers[:5]:  # Show first 5 layers
@@ -295,6 +315,12 @@ def main():
         help="Model name (must match trajectory collection)",
     )
     parser.add_argument(
+        "--device",
+        type=str,
+        default=env_str("MODEL_DEVICE", "auto"),
+        help="Device: auto, cpu, cuda, or cuda:N",
+    )
+    parser.add_argument(
         "--layers",
         type=str,
         default=None,
@@ -330,8 +356,8 @@ def main():
     out_dir = Path(args.out)
 
     # Load model
-    print(f"[INIT] Loading {args.model}...")
-    model_name, tokenizer, model = load_model_and_tokenizer(args.model)
+    print(f"[INIT] Loading {args.model} on {args.device}...")
+    model_name, tokenizer, model = load_model_and_tokenizer(args.model, args.device)
     device = get_model_device(model)
     num_layers = get_num_layers(model)
     print(f"[INIT] {model_name}, {num_layers} layers, device={device}")
