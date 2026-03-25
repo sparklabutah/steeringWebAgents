@@ -167,6 +167,7 @@ def trace_prompt(
     edge_threshold,
     offload,
     batch_size,
+    max_seq_len,
 ):
     """Trace attribution graph for a single prompt using circuit-tracer's high-level API."""
     # For Gemma-3 IT models, apply chat template to get proper token format
@@ -179,6 +180,10 @@ def trace_prompt(
         ).to(model.device)
     else:
         input_ids = model.ensure_tokenized(prompt)
+
+    # Truncate to max_seq_len if specified (keep end of sequence for action context)
+    if max_seq_len and input_ids.shape[-1] > max_seq_len:
+        input_ids = input_ids[..., -max_seq_len:]
 
     # Use circuit-tracer's attribute() function with pre-tokenized input
     graph = ct["attribute"](
@@ -462,6 +467,12 @@ def main():
         help="Batch size for attribution (lower = less VRAM)",
     )
     parser.add_argument(
+        "--max-seq-len",
+        type=int,
+        default=env_opt_int("CIRCUIT_MAX_SEQ_LEN"),
+        help="Max sequence length (truncates from start, keeps end)",
+    )
+    parser.add_argument(
         "--circuit-tracer-path",
         default=env_opt_path("CIRCUIT_TRACER_PATH"),
         help="Path to a local circuit-tracer clone",
@@ -553,6 +564,7 @@ def main():
             edge_threshold=args.edge_threshold,
             offload=offload,
             batch_size=args.batch_size,
+            max_seq_len=args.max_seq_len,
         )
         if result is None:
             skipped += 1
