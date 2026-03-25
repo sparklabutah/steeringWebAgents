@@ -30,6 +30,7 @@ from utils import (
     get_num_layers,
     load_model_and_tokenizer,
     model_load_dtype,
+    resolve_model_device,
 )
 
 VALID_ACTIONS = ["think", "search", "click"]
@@ -538,6 +539,9 @@ def main():
     ct_transcoder_set = resolve_ct_transcoder_set(
         model_name, args.width, args.l0, args.ct_transcoder_set
     )
+
+    # Resolve device before passing to circuit-tracer (safetensors doesn't accept "auto")
+    resolved_device = resolve_model_device(args.device)
     print(
         f"[TRACE] Loading circuit-tracer model with {ct_transcoder_set}...", flush=True
     )
@@ -545,7 +549,7 @@ def main():
         model_name,
         ct_transcoder_set,
         backend="nnsight",
-        device=args.device,
+        device=resolved_device,
         dtype=model_load_dtype(),
     )
     device = ct_model.device
