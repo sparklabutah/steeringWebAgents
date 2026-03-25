@@ -172,18 +172,35 @@ def trace_prompt(
     """Trace attribution graph for a single prompt using circuit-tracer's high-level API."""
     # For Gemma-3 IT models, apply chat template to get proper token format
     if is_gemma3_it(model.cfg.model_name):
+        # If we need to truncate, do it on text before applying chat template
+        # to preserve the required prefix tokens
+        if max_seq_len:
+            # Estimate: truncate text to roughly fit, accounting for chat template overhead
+            # Chat template adds ~10 tokens, so allow margin
+            target_chars = max_seq_len * 3  # ~3 chars per token heuristic
+            if len(prompt) > target_chars:
+                prompt = prompt[-target_chars:]
+
         input_ids = model.tokenizer.apply_chat_template(
             [{"role": "user", "content": prompt}],
             tokenize=True,
             add_generation_prompt=True,
             return_tensors="pt",
         ).to(model.device)
+
+        # Final length check after tokenization
+        if max_seq_len and input_ids.shape[-1] > max_seq_len:
+            # Keep prefix (chat template) and truncate middle
+            prefix_len = 4  # <bos><start_of_turn>user\n
+            suffix_len = max_seq_len - prefix_len
+            input_ids = torch.cat(
+                [input_ids[..., :prefix_len], input_ids[..., -suffix_len:]], dim=-1
+            )
     else:
         input_ids = model.ensure_tokenized(prompt)
-
-    # Truncate to max_seq_len if specified (keep end of sequence for action context)
-    if max_seq_len and input_ids.shape[-1] > max_seq_len:
-        input_ids = input_ids[..., -max_seq_len:]
+        # Simple truncation for non-Gemma3 models
+        if max_seq_len and input_ids.shape[-1] > max_seq_len:
+            input_ids = input_ids[..., -max_seq_len:]
 
     # Use circuit-tracer's attribute() function with pre-tokenized input
     graph = ct["attribute"](
