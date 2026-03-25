@@ -79,8 +79,16 @@ def load_circuit(circuit_path):
 def extract_top_causal_latents(circuit, top_k):
     """Extract top-K causal latents from circuit output.
 
-    Returns list of (layer, feature_id, score) tuples.
+    Returns list of (layer, feature_id, score, mean_abs) tuples.
+    mean_abs is the typical activation magnitude from act-grad prefiltering.
     """
+    # Build lookup for mean_abs from top_latents (act-grad results)
+    mean_abs_lookup = {}
+    for node in circuit.get("top_latents", []):
+        key = (node.get("layer"), node.get("feature_id"))
+        mean_abs_lookup[key] = node.get("mean_abs", 1.0)
+
+    # Use circuit nodes if available (ranked by attribution), else top_latents
     nodes = circuit.get("global_circuit", {}).get("nodes", [])
     if not nodes:
         nodes = circuit.get("top_latents", [])
@@ -90,8 +98,9 @@ def extract_top_causal_latents(circuit, top_k):
         layer = node.get("layer")
         feature_id = node.get("feature_id")
         score = node.get("score", node.get("act_grad_score", 0.0))
+        mean_abs = node.get("mean_abs") or mean_abs_lookup.get((layer, feature_id), 1.0)
         if layer is not None and feature_id is not None:
-            latents.append((layer, feature_id, score))
+            latents.append((layer, feature_id, score, mean_abs))
     return latents
 
 
@@ -110,16 +119,19 @@ def build_steering_directions(latents, release, width, l0, device):
     """Build steering directions from transcoder decoder weights.
 
     Args:
-        latents: list of (layer, feature_id, score) tuples
+        latents: list of (layer, feature_id, score, mean_abs) tuples
         release: SAELens transcoder release name
         width: transcoder width (e.g., "16k")
         l0: transcoder l0 (e.g., "big")
         device: torch device
 
     Returns:
-        by_layer: dict[layer] -> list of (direction, score, feature_id)
+        by_layer: dict[layer] -> list of (direction, mean_abs, feature_id)
+
+    The steering vector for each feature is: mean_abs * W_dec[feature_id]
+    This scales the decoder direction by typical activation magnitude.
     """
-    layers_needed = sorted(set(layer for layer, _, _ in latents))
+    layers_needed = sorted(set(layer for layer, _, _, _ in latents))
     transcoders = {}
 
     print(f"[STEER] Loading transcoders for layers {layers_needed}...", flush=True)
@@ -127,16 +139,20 @@ def build_steering_directions(latents, release, width, l0, device):
         transcoders[layer] = load_transcoder_decoder(release, layer, width, l0, device)
 
     by_layer = defaultdict(list)
-    for layer, feature_id, score in latents:
+    for layer, feature_id, score, mean_abs in latents:
         tc = transcoders[layer]
-        # SAELens transcoders: W_dec is (d_sae, d_model)
-        # We want the feature_id-th row
-        w_dec = tc.W_dec.data  # (d_sae, d_model)
+        # W_dec is (d_sae, d_model) - get the feature's decoder direction
+        w_dec = tc.W_dec.data
         direction = w_dec[feature_id].clone().to(device)
-        norm = direction.norm().item()
-        by_layer[layer].append((direction, score, feature_id, norm))
+        # Scale by mean activation magnitude
+        scaled_direction = mean_abs * direction
+        dir_norm = direction.norm().item()
+        scaled_norm = scaled_direction.norm().item()
+        by_layer[layer].append((scaled_direction, mean_abs, feature_id))
         print(
-            f"  L{layer} f{feature_id}: score={score:.4f} norm={norm:.4f}", flush=True
+            f"  L{layer} f{feature_id}: score={score:.4f} mean_abs={mean_abs:.2f} "
+            f"dir_norm={dir_norm:.4f} scaled_norm={scaled_norm:.2f}",
+            flush=True,
         )
 
     # Cleanup transcoders
@@ -160,8 +176,9 @@ def run_episode(
     """Run one WebShop episode with causal steering.
 
     Args:
-        directions_by_layer: dict[layer_idx] -> list of (direction, score, feature_id, norm)
-        alpha: steering strength (applied uniformly to all directions)
+        directions_by_layer: dict[layer_idx] -> list of (scaled_direction, mean_abs, feature_id)
+            scaled_direction is already mean_abs * W_dec[feature_id]
+        alpha: steering multiplier (1.0 = add one "typical activation" worth)
     """
     action = "reset"
     prompt = ""
@@ -172,10 +189,10 @@ def run_episode(
     eos_token_id = generation_eos_ids(tokenizer)
 
     # Register steering hooks
+    # Each direction is already scaled by mean_abs, so alpha=1 means "add typical activation"
     if alpha != 0 and directions_by_layer:
         for layer_idx, dir_list in directions_by_layer.items():
-            # Sum all directions for this layer, weighted by alpha
-            pairs = [(d, alpha) for d, score, fid, norm in dir_list]
+            pairs = [(d, alpha) for d, mean_abs, fid in dir_list]
             if len(pairs) == 1:
                 hook = make_steering_hook(pairs[0][0], pairs[0][1], device)
             else:
@@ -390,8 +407,8 @@ def main():
         raise RuntimeError("No causal latents found in circuit file")
 
     print(f"[INIT] Selected {len(latents)} causal latents:", flush=True)
-    for layer, fid, score in latents:
-        print(f"  L{layer} f{fid}: score={score:.4f}")
+    for layer, fid, score, mean_abs in latents:
+        print(f"  L{layer} f{fid}: score={score:.4f} mean_abs={mean_abs:.2f}")
 
     # Load model
     print(f"[INIT] Loading model {args.model}...", flush=True)
@@ -408,8 +425,8 @@ def main():
 
     # Prepare latent info for output
     latent_info = [
-        {"layer": layer, "feature_id": fid, "score": score}
-        for layer, fid, score in latents
+        {"layer": layer, "feature_id": fid, "score": score, "mean_abs": mean_abs}
+        for layer, fid, score, mean_abs in latents
     ]
 
     # Run experiment
