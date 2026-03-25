@@ -282,8 +282,8 @@ def aggregate_graph(
     pruned_adj[:, ~node_mask] = 0
     edge_influence = ct["compute_edge_influence"](pruned_adj, logit_weights)
 
-    # Feature keys: (layer, feature_id)
-    feat_nodes = raw_graph.selected_features.cpu()
+    # Feature keys: (layer, feature_id) - active_features[selected_features] gives (layer, pos, feat)
+    feat_nodes = raw_graph.active_features[raw_graph.selected_features].cpu()
     feat_keys = [(int(node[0].item()), int(node[2].item())) for node in feat_nodes]
 
     # Accumulate node scores
