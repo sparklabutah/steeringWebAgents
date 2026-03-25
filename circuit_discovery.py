@@ -166,9 +166,20 @@ def trace_prompt(
     offload,
 ):
     """Trace attribution graph for a single prompt using circuit-tracer's high-level API."""
-    # Use circuit-tracer's attribute() function - handles tokenization internally
+    # For Gemma-3 IT models, apply chat template to get proper token format
+    if is_gemma3_it(model.cfg.model_name):
+        input_ids = model.tokenizer.apply_chat_template(
+            [{"role": "user", "content": prompt}],
+            tokenize=True,
+            add_generation_prompt=True,
+            return_tensors="pt",
+        ).to(model.device)
+    else:
+        input_ids = model.ensure_tokenized(prompt)
+
+    # Use circuit-tracer's attribute() function with pre-tokenized input
     graph = ct["attribute"](
-        prompt=prompt,
+        prompt=input_ids,
         model=model,
         attribution_targets=attribution_targets,
         max_n_logits=max_n_logits,
