@@ -168,6 +168,7 @@ def trace_prompt(
     offload,
     batch_size,
     max_seq_len,
+    max_feature_nodes,
 ):
     """Trace attribution graph for a single prompt using circuit-tracer's high-level API."""
     # For Gemma-3 IT models, apply chat template to get proper token format
@@ -211,6 +212,7 @@ def trace_prompt(
         desired_logit_prob=desired_logit_prob,
         offload=offload,
         batch_size=batch_size,
+        max_feature_nodes=max_feature_nodes,
         verbose=False,
     )
 
@@ -490,6 +492,12 @@ def main():
         help="Max sequence length (truncates from start, keeps end)",
     )
     parser.add_argument(
+        "--max-feature-nodes",
+        type=int,
+        default=env_int("CIRCUIT_MAX_FEATURE_NODES", 10000),
+        help="Max feature nodes per graph (limits memory)",
+    )
+    parser.add_argument(
         "--circuit-tracer-path",
         default=env_opt_path("CIRCUIT_TRACER_PATH"),
         help="Path to a local circuit-tracer clone",
@@ -582,6 +590,7 @@ def main():
             offload=offload,
             batch_size=args.batch_size,
             max_seq_len=args.max_seq_len,
+            max_feature_nodes=args.max_feature_nodes,
         )
         if result is None:
             skipped += 1
