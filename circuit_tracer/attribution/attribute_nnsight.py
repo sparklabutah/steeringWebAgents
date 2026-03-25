@@ -34,7 +34,9 @@ from circuit_tracer.attribution.targets import (
     log_attribution_target_info,
 )
 from circuit_tracer.graph import Graph, compute_partial_influences
-from circuit_tracer.replacement_model.replacement_model_nnsight import NNSightReplacementModel
+from circuit_tracer.replacement_model.replacement_model_nnsight import (
+    NNSightReplacementModel,
+)
 from circuit_tracer.utils.disk_offload import offload_modules
 
 
@@ -42,7 +44,10 @@ def attribute(
     prompt: str | torch.Tensor | list[int],
     model: NNSightReplacementModel,
     *,
-    attribution_targets: Sequence[str] | Sequence[TargetSpec] | torch.Tensor | None = None,
+    attribution_targets: Sequence[str]
+    | Sequence[TargetSpec]
+    | torch.Tensor
+    | None = None,
     max_n_logits: int = 10,
     desired_logit_prob: float = 0.95,
     batch_size: int = 512,
@@ -160,7 +165,8 @@ def _run_attribution(
 
     if offload:
         offload_handles += offload_modules(
-            [layer.mlp for layer in getattr(model.pre_logit_location, "layers")], offload
+            [layer.mlp for layer in getattr(model.pre_logit_location, "layers")],
+            offload,
         )
         if model.skip_transcoder:
             offload_handles += offload_modules(model.transcoders, offload)
@@ -176,7 +182,9 @@ def _run_attribution(
     targets = AttributionTargets(
         attribution_targets=attribution_targets,
         logits=ctx.logits[0, -1],
-        unembed_proj=cast(torch.Tensor, model.unembed_weight),  # NNSight uses unembed_weight
+        unembed_proj=cast(
+            torch.Tensor, model.unembed_weight
+        ),  # NNSight uses unembed_weight
         tokenizer=model.tokenizer,
         max_n_logits=max_n_logits,
         desired_logit_prob=desired_logit_prob,
@@ -197,13 +205,19 @@ def _run_attribution(
     n_logits = len(targets)
     total_nodes = logit_offset + n_logits
 
-    actual_max_feature_nodes = min(max_feature_nodes or total_active_feats, total_active_feats)
-    logger.info(f"Will include {actual_max_feature_nodes} of {total_active_feats} feature nodes")
+    actual_max_feature_nodes = min(
+        max_feature_nodes or total_active_feats, total_active_feats
+    )
+    logger.info(
+        f"Will include {actual_max_feature_nodes} of {total_active_feats} feature nodes"
+    )
 
     edge_matrix = torch.zeros(actual_max_feature_nodes + n_logits, total_nodes)
     # Maps row indices in edge_matrix to original feature/node indices
     # First populated with logit node IDs, then feature IDs in attribution order
-    row_to_node_index = torch.zeros(actual_max_feature_nodes + n_logits, dtype=torch.int32)
+    row_to_node_index = torch.zeros(
+        actual_max_feature_nodes + n_logits, dtype=torch.int32
+    )
     logger.info(f"Input vectors built in {time.time() - phase2_start:.2f}s")
 
     # Phase 3: logit attribution
@@ -222,7 +236,9 @@ def _run_attribution(
             torch.arange(i, i + batch.shape[0]) + logit_offset
         )
 
-    logger.info(f"{i + 1} logit attribution(s) completed in {time.time() - phase3_start:.2f}s")
+    logger.info(
+        f"{i + 1} logit attribution(s) completed in {time.time() - phase3_start:.2f}s"
+    )
 
     # Phase 4: feature attribution
     logger.info("Phase 4: Computing feature attributions")
@@ -242,13 +258,22 @@ def _run_attribution(
             pending = torch.arange(total_active_feats)
         else:
             influences = compute_partial_influences(
-                edge_matrix[:st], targets.logit_probabilities, row_to_node_index[:st]
+                edge_matrix[:st],
+                targets.logit_probabilities,
+                row_to_node_index[:st],
+                device="cpu",  # Use CPU to avoid OOM on small GPUs
             )
-            feature_rank = torch.argsort(influences[:total_active_feats], descending=True).cpu()
-            queue_size = min(update_interval * batch_size, actual_max_feature_nodes - n_visited)
+            feature_rank = torch.argsort(
+                influences[:total_active_feats], descending=True
+            ).cpu()
+            queue_size = min(
+                update_interval * batch_size, actual_max_feature_nodes - n_visited
+            )
             pending = feature_rank[~visited[feature_rank]][:queue_size]
 
-        queue = [pending[i : i + batch_size] for i in range(0, len(pending), batch_size)]
+        queue = [
+            pending[i : i + batch_size] for i in range(0, len(pending), batch_size)
+        ]
 
         for idx_batch in queue:
             n_visited += len(idx_batch)
