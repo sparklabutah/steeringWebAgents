@@ -82,6 +82,8 @@ def resolve_ct_transcoder_set(model_name, width, l0, override=None):
         size = "4b"
     elif "1b" in name:
         size = "1b"
+    elif "270m" in name:
+        size = "270m"
     else:
         raise ValueError(f"Unsupported model for circuit-tracer mapping: {model_name}")
     variant = "it" if "it" in name else "pt"
@@ -164,6 +166,7 @@ def trace_prompt(
     node_threshold,
     edge_threshold,
     offload,
+    batch_size,
 ):
     """Trace attribution graph for a single prompt using circuit-tracer's high-level API."""
     # For Gemma-3 IT models, apply chat template to get proper token format
@@ -185,6 +188,7 @@ def trace_prompt(
         max_n_logits=max_n_logits,
         desired_logit_prob=desired_logit_prob,
         offload=offload,
+        batch_size=batch_size,
         verbose=False,
     )
 
@@ -452,6 +456,12 @@ def main():
         help="Offload mode for circuit-tracer",
     )
     parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=env_int("CIRCUIT_BATCH_SIZE", 64),
+        help="Batch size for attribution (lower = less VRAM)",
+    )
+    parser.add_argument(
         "--circuit-tracer-path",
         default=env_opt_path("CIRCUIT_TRACER_PATH"),
         help="Path to a local circuit-tracer clone",
@@ -542,6 +552,7 @@ def main():
             node_threshold=args.node_threshold,
             edge_threshold=args.edge_threshold,
             offload=offload,
+            batch_size=args.batch_size,
         )
         if result is None:
             skipped += 1
