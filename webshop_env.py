@@ -190,6 +190,8 @@ class WebshopEnv:
         elif action.startswith("click["):
             button = action[6:-1]
             if button == "Buy Now":
+                if "asin" not in self.sessions[session]:
+                    return "Invalid action! No item selected.", 0.0, False
                 self.sessions[session]["page_type"] = "end"
                 done = True
             elif button == "Back to Search":
