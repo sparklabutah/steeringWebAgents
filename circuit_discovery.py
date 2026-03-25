@@ -15,7 +15,7 @@ import sys
 import random
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import cast
+
 
 import torch
 
@@ -100,6 +100,7 @@ def load_circuit_tracer(ct_path=None):
         graph_mod = importlib.import_module("circuit_tracer.graph")
         targets_mod = importlib.import_module("circuit_tracer.attribution.targets")
         offload_mod = importlib.import_module("circuit_tracer.utils.disk_offload")
+        attribute_mod = importlib.import_module("circuit_tracer.attribution.attribute")
     except ModuleNotFoundError as err:
         raise RuntimeError(
             "Vendored circuit_tracer package is not importable."
@@ -112,6 +113,7 @@ def load_circuit_tracer(ct_path=None):
         "compute_edge_influence": graph_mod.compute_edge_influence,
         "AttributionTargets": targets_mod.AttributionTargets,
         "offload_modules": offload_mod.offload_modules,
+        "attribute": attribute_mod.attribute,
     }
 
 
@@ -163,111 +165,61 @@ def trace_prompt(
     edge_threshold,
     offload,
 ):
-    """Trace attribution graph for a single prompt using circuit-tracer's built-in pruning."""
-    if is_gemma3_it(model.cfg.model_name):
-        input_ids = model.tokenizer.apply_chat_template(
-            [{"role": "user", "content": prompt}],
-            tokenize=True,
-            add_generation_prompt=True,
-            return_tensors="pt",
-        ).to(model.device)
-    else:
-        input_ids = model.ensure_tokenized(prompt)
+    """Trace attribution graph for a single prompt using circuit-tracer's high-level API."""
+    # Use circuit-tracer's attribute() function - handles tokenization internally
+    graph = ct["attribute"](
+        prompt=prompt,
+        model=model,
+        attribution_targets=attribution_targets,
+        max_n_logits=max_n_logits,
+        desired_logit_prob=desired_logit_prob,
+        offload=offload,
+        verbose=False,
+    )
 
-    # Run attribution with no feature restrictions - circuit-tracer handles pruning
-    ctx = model.setup_attribution(input_ids, allowed_features=None)
-    activation_matrix = ctx.activation_matrix.coalesce()
-
-    if activation_matrix._nnz() == 0:
+    if len(graph.selected_features) == 0:
         return None
 
-    offload_handles = []
-    try:
-        if offload and not model.skip_transcoder:
-            offload_handles += ct["offload_modules"](model.transcoders, offload)
+    # Apply circuit-tracer's built-in pruning
+    prune_result = ct["prune_graph"](
+        graph, node_threshold=node_threshold, edge_threshold=edge_threshold
+    )
+    node_mask = prune_result.node_mask
+    edge_mask = prune_result.edge_mask
 
-        with model.trace() as tracer:
-            with tracer.invoke(input_ids):
-                pass
-            detach_barrier = tracer.barrier(2)
-            model.configure_gradient_flow(tracer)
-            model.configure_skip_connection(tracer, barrier=detach_barrier)
-            ctx.cache_residual(model, tracer, barrier=detach_barrier)
+    n_features = len(graph.selected_features)
 
-        if offload:
-            offload_handles += ct["offload_modules"](
-                [layer.mlp for layer in getattr(model.pre_logit_location, "layers")],
-                offload,
-            )
-            if model.skip_transcoder:
-                offload_handles += ct["offload_modules"](model.transcoders, offload)
+    # Get pruned feature indices
+    feature_mask = node_mask[:n_features]
+    selected_features = torch.where(feature_mask)[0]
 
-        targets = ct["AttributionTargets"](
-            attribution_targets=attribution_targets,
-            logits=ctx.logits[0, -1],
-            unembed_proj=cast(torch.Tensor, model.unembed_weight),
-            tokenizer=model.tokenizer,
-            max_n_logits=max_n_logits,
-            desired_logit_prob=desired_logit_prob,
-        )
+    if len(selected_features) == 0:
+        return None
 
-        if offload:
-            offload_handles += ct["offload_modules"]([model.embed_location], offload)
-            tied = (
-                model.embed_weight.untyped_storage().data_ptr()
-                == model.unembed_weight.untyped_storage().data_ptr()
-            )
-            if not tied:
-                offload_handles += ct["offload_modules"]([model.lm_head], offload)
+    # Build compact adjacency with only pruned nodes
+    pruned_adj = graph.adjacency_matrix.clone()
+    pruned_adj[~node_mask] = 0
+    pruned_adj[:, ~node_mask] = 0
+    pruned_adj[~edge_mask] = 0
 
-        # Build full graph
-        graph = ctx.build_graph(targets)
+    # Extract feature nodes (layer, position, feature_id)
+    feature_nodes = graph.selected_features[selected_features].cpu()
 
-        # Apply circuit-tracer's built-in pruning
-        node_mask, edge_mask, cumulative_scores = ct["prune_graph"](
-            graph, node_threshold=node_threshold, edge_threshold=edge_threshold
-        )
-
-        # Extract pruned features
-        all_indices = activation_matrix.indices()
-        n_features = len(graph.selected_features)
-        n_logits = len(graph.logit_targets)
-
-        # Get pruned feature indices (exclude tokens and logits from mask)
-        feature_mask = node_mask[:n_features]
-        selected_features = torch.where(feature_mask)[0]
-
-        if len(selected_features) == 0:
-            return None
-
-        # Build compact adjacency with only pruned nodes
-        pruned_adj = graph.adjacency_matrix.clone()
-        pruned_adj[~node_mask] = 0
-        pruned_adj[:, ~node_mask] = 0
-        pruned_adj[~edge_mask] = 0
-
-        # Extract feature nodes (layer, position, feature_id)
-        feature_nodes = graph.selected_features[selected_features].cpu()
-
-        return (
-            CompactTraceGraph(
-                prompt=model.tokenizer.decode(input_ids.squeeze(0)),
-                input_tokens=input_ids.squeeze(0).detach().cpu(),
-                feature_nodes=feature_nodes,
-                logit_targets=[
-                    t.token_str or str(t.vocab_idx) for t in graph.logit_targets
-                ],
-                logit_weights=targets.logit_probabilities.detach().cpu(),
-                adjacency_matrix=pruned_adj.cpu(),
-            ),
-            node_mask,
-            edge_mask,
-            graph,
-        )
-
-    finally:
-        for handle in offload_handles:
-            handle()
+    return (
+        CompactTraceGraph(
+            prompt=model.tokenizer.decode(graph.input_tokens),
+            input_tokens=graph.input_tokens.detach().cpu(),
+            feature_nodes=feature_nodes,
+            logit_targets=[
+                t.token_str or str(t.vocab_idx) for t in graph.logit_targets
+            ],
+            logit_weights=graph.logit_probabilities.detach().cpu(),
+            adjacency_matrix=pruned_adj.cpu(),
+        ),
+        node_mask,
+        edge_mask,
+        graph,
+    )
 
 
 def aggregate_graph(
