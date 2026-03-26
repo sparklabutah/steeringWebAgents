@@ -133,7 +133,9 @@ def load_transcoder_decoder(release, layer, width, l0, device):
     """Load a single transcoder layer and return its decoder weights."""
     from sae_lens import SAE
 
-    sae_id = f"layer_{layer}_width_{width}_l0_{l0}"
+    # Match circuit_discovery.py, which traces against the affine GemmaScope-2
+    # transcoders via circuit-tracer.
+    sae_id = f"layer_{layer}_width_{width}_l0_{l0}_affine"
     sae = SAE.from_pretrained(release=release, sae_id=sae_id, device="cpu")
     sae = sae.to(device)
     sae.eval()
