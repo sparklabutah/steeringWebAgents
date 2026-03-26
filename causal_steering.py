@@ -35,6 +35,9 @@ from utils import (
 from webshop_env import REACT_PROMPT, WebshopEnv, set_url
 
 TRANSCODER_RELEASES = {
+    "gemma270m": "gemma-scope-2-270m-it-transcoders-all",
+    "gemma-3-270m-it": "gemma-scope-2-270m-it-transcoders-all",
+    "google/gemma-3-270m-it": "gemma-scope-2-270m-it-transcoders-all",
     "gemma1b": "gemma-scope-2-1b-it-transcoders-all",
     "gemma-3-1b-it": "gemma-scope-2-1b-it-transcoders-all",
     "google/gemma-3-1b-it": "gemma-scope-2-1b-it-transcoders-all",
