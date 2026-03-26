@@ -394,7 +394,7 @@ def main():
     parser.add_argument(
         "--top-k",
         type=int,
-        default=env_int("SINGLE_TOP_K", 3),
+        default=env_int("STEER_TOP_K", 3),
         help="Number of top causal latents to steer",
     )
     parser.add_argument(

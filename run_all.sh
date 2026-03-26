@@ -15,13 +15,21 @@ python data_collection.py \
   --strategy both \
   --episodes "$EPISODES" \
   --out "$TRAJECTORIES_OUT" \
+  --url "$WEBSHOP_URL" \
   --model "$MODEL" \
   --max-steps "$MAX_STEPS" \
+  --max-new-tokens "$MAX_NEW_TOKENS" \
+  --context-limit "$CONTEXT_LIMIT" \
   --seed "$SEED"
 
 # Phase 2: Circuit discovery (trace separate circuits per strategy)
 # Output: results/circuits/circuit_react_*.json and circuit_act_only_*.json
 for STRATEGY in react act_only; do
+  if [ "$STRATEGY" = "react" ]; then
+    ACTION_TARGETS="$CIRCUIT_ACTION_TARGETS_REACT"
+  else
+    ACTION_TARGETS="$CIRCUIT_ACTION_TARGETS_ACT_ONLY"
+  fi
   python circuit_discovery.py \
     --trajectories "$TRAJECTORIES_OUT" \
     --out "$CIRCUITS_OUT" \
@@ -30,7 +38,7 @@ for STRATEGY in react act_only; do
     --width "$TRANSCODER_WIDTH" \
     --l0 "$TRANSCODER_L0" \
     --samples-per-action "$CIRCUIT_SAMPLES_PER_ACTION" \
-    --action-targets "$CIRCUIT_ACTION_TARGETS" \
+    --action-targets "$ACTION_TARGETS" \
     --global-top-nodes "$CIRCUIT_GLOBAL_TOP_NODES" \
     --global-top-edges "$CIRCUIT_GLOBAL_TOP_EDGES" \
     --global-top-output-edges "$CIRCUIT_GLOBAL_TOP_OUTPUT_EDGES" \
@@ -46,7 +54,14 @@ for STRATEGY in react act_only; do
     --top-k "$STEER_TOP_K" \
     --alphas "$ALPHAS" \
     --episodes "$EPISODES" \
+    --strategy "$STRATEGY" \
     --model "$MODEL" \
+    --width "$TRANSCODER_WIDTH" \
+    --l0 "$TRANSCODER_L0" \
+    --max-steps "$MAX_STEPS" \
+    --max-new-tokens "$MAX_NEW_TOKENS" \
+    --context-limit "$CONTEXT_LIMIT" \
+    --url "$WEBSHOP_URL" \
     --out "$STEER_OUT/${STRATEGY}" \
     --seed "$SEED"
 done

@@ -14,6 +14,7 @@ Usage:
 """
 
 import argparse
+import random
 import re
 import warnings
 from dataclasses import asdict, dataclass, field
@@ -21,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
 import torch
 
 from config import env_int, env_opt_int, env_opt_path, env_str
@@ -300,6 +302,7 @@ def collect_trajectories(
     model_name: str,
     max_steps: int,
     max_new_tokens: int,
+    context_limit: int,
 ) -> CollectionStats:
     set_url(webshop_url)
     out_path = Path(out_dir)
@@ -335,6 +338,7 @@ def collect_trajectories(
                 strategy,
                 max_steps,
                 max_new_tokens,
+                context_limit,
             )
         except Exception as e:
             print(f"  ERROR: {e}", flush=True)
@@ -394,6 +398,15 @@ def save_stats(stats: CollectionStats, out_dir: str):
     print(f"        terminations={stats.terminations}")
 
 
+def set_determinism(seed: int):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed(seed)
+        torch.cuda.manual_seed_all(seed)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -409,7 +422,12 @@ def main():
     parser.add_argument(
         "--max-new-tokens", type=int, default=env_int("MAX_NEW_TOKENS", 64)
     )
+    parser.add_argument(
+        "--context-limit", type=int, default=env_int("CONTEXT_LIMIT", 6400)
+    )
+    parser.add_argument("--seed", type=int, default=env_int("SEED", 42))
     args = parser.parse_args()
+    set_determinism(args.seed)
 
     strategies: list[Strategy] = (
         ["react", "act_only"] if args.strategy == "both" else [args.strategy]
@@ -428,6 +446,7 @@ def main():
             model_name=args.model,
             max_steps=args.max_steps,
             max_new_tokens=args.max_new_tokens,
+            context_limit=args.context_limit,
         )
         save_stats(stats, args.out)
 
