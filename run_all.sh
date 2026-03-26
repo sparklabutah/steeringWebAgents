@@ -17,31 +17,36 @@ python data_collection.py \
   --max-steps "$MAX_STEPS" \
   --seed "$SEED"
 
-# Phase 3: Circuit discovery (tracing with circuit-tracer)
-# Output: results/circuits/circuit_*.json (global circuit with ranked nodes/edges)
-python circuit_discovery.py \
-  --trajectories "$TRAJECTORIES_OUT" \
-  --out "$CIRCUITS_OUT" \
-  --model "$MODEL" \
-  --width "$TRANSCODER_WIDTH" \
-  --l0 "$TRANSCODER_L0" \
-  --samples-per-action "$CIRCUIT_SAMPLES_PER_ACTION" \
-  --action-targets "$CIRCUIT_ACTION_TARGETS" \
-  --global-top-nodes "$CIRCUIT_GLOBAL_TOP_NODES" \
-  --global-top-edges "$CIRCUIT_GLOBAL_TOP_EDGES" \
-  --global-top-output-edges "$CIRCUIT_GLOBAL_TOP_OUTPUT_EDGES" \
-  --seed "$SEED"
+# Phase 2: Circuit discovery (trace separate circuits per strategy)
+# Output: results/circuits/circuit_react_*.json and circuit_act_only_*.json
+for STRATEGY in react act_only; do
+  python circuit_discovery.py \
+    --trajectories "$TRAJECTORIES_OUT" \
+    --out "$CIRCUITS_OUT" \
+    --model "$MODEL" \
+    --strategy "$STRATEGY" \
+    --width "$TRANSCODER_WIDTH" \
+    --l0 "$TRANSCODER_L0" \
+    --samples-per-action "$CIRCUIT_SAMPLES_PER_ACTION" \
+    --action-targets "$CIRCUIT_ACTION_TARGETS" \
+    --global-top-nodes "$CIRCUIT_GLOBAL_TOP_NODES" \
+    --global-top-edges "$CIRCUIT_GLOBAL_TOP_EDGES" \
+    --global-top-output-edges "$CIRCUIT_GLOBAL_TOP_OUTPUT_EDGES" \
+    --seed "$SEED"
+done
 
-# Phase 4: Causal steering
-# Output: results/steering/*/results.json (reward by alpha)
-CIRCUIT_FILE=$(ls -t "$CIRCUITS_OUT"/circuit_*.json | head -1)
-python causal_steering.py \
-  --circuit "$CIRCUIT_FILE" \
-  --top-k "$STEER_TOP_K" \
-  --alphas "$ALPHAS" \
-  --episodes "$EPISODES" \
-  --model "$MODEL" \
-  --out "$STEER_OUT" \
-  --seed "$SEED"
+# Phase 3: Causal steering
+# Output: results/steering/*/results.json (reward by alpha, per strategy circuit)
+for STRATEGY in react act_only; do
+  CIRCUIT_FILE="$CIRCUITS_OUT/circuit_${STRATEGY}_${TRANSCODER_WIDTH}.json"
+  python causal_steering.py \
+    --circuit "$CIRCUIT_FILE" \
+    --top-k "$STEER_TOP_K" \
+    --alphas "$ALPHAS" \
+    --episodes "$EPISODES" \
+    --model "$MODEL" \
+    --out "$STEER_OUT/${STRATEGY}" \
+    --seed "$SEED"
+done
 
 echo "=== Done ==="
