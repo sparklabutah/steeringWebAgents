@@ -261,7 +261,6 @@ def _run_attribution(
                 edge_matrix[:st],
                 targets.logit_probabilities,
                 row_to_node_index[:st],
-                device="cpu",  # Use CPU to avoid OOM on small GPUs
             )
             feature_rank = torch.argsort(
                 influences[:total_active_feats], descending=True
