@@ -14,6 +14,7 @@ Usage:
 """
 
 import argparse
+import random
 import re
 import warnings
 from dataclasses import asdict, dataclass, field
@@ -409,7 +410,11 @@ def main():
     parser.add_argument(
         "--max-new-tokens", type=int, default=env_int("MAX_NEW_TOKENS", 64)
     )
+    parser.add_argument("--seed", type=int, default=env_int("SEED", 42))
     args = parser.parse_args()
+
+    random.seed(args.seed)
+    torch.manual_seed(args.seed)
 
     strategies: list[Strategy] = (
         ["react", "act_only"] if args.strategy == "both" else [args.strategy]
