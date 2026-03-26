@@ -1,5 +1,12 @@
 """Trajectory collection for ReAct and Act-only strategies.
 
+Faithfulness notes:
+- The ReAct few-shot prompt, 6400-character history clipping, and single-line action
+  generation are kept aligned with the original ReAct WebShop rollout pattern and
+  should stay fixed for baseline comparability.
+- The act_only prompt is this repo's adapted baseline. Keep it fixed within any
+  react-vs-act_only comparison suite.
+
 Usage:
   python data_collection.py --strategy react --episodes 500
   python data_collection.py --strategy act_only --episodes 500
@@ -34,6 +41,7 @@ from webshop_env import WebshopEnv, set_url
 
 warnings.filterwarnings("ignore")
 
+# Keep this prompt text fixed: it is adapted from the original ReAct WebShop prompt.
 REACT_PROMPT = """Webshop 
 Instruction:  
 i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars 
@@ -83,6 +91,7 @@ Observation: You have clicked 3 ounce (pack of 1).
 Action: click[Buy Now]
 """
 
+# Keep this prompt text fixed within experiments: this is our act-only adaptation.
 ACT_ONLY_PROMPT = """Webshop 
 Instruction:  
 i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars 
@@ -200,6 +209,9 @@ def collect_episode(
     final_reward = 0.0
 
     for step_idx in range(max_steps):
+        # Keep the original ReAct-style 6400-character clipping rule for rollout
+        # faithfulness. The few-shot prefix stays intact; only old trajectory history
+        # is dropped from the left.
         full_prompt = init_prompt + prompt[-(context_limit - len(init_prompt)) :]
 
         inputs = build_inputs(tokenizer, full_prompt, device)

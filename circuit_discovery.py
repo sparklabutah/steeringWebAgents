@@ -1,5 +1,9 @@
 """Representative-step circuit tracing for WebShop action selection.
 
+This stage is an analysis adaptation, not part of the original ReAct/WebShop code.
+For any experiment suite, keep the tracing backend, representative-sampling rule,
+and circuit aggregation hyperparameters fixed across conditions.
+
 Pipeline:
 1. Load saved trajectory steps.
 2. Sample a representative subset per action type.
@@ -19,7 +23,7 @@ from pathlib import Path
 
 import torch
 
-from config import env_float, env_int, env_opt_int, env_opt_path, env_str
+from config import env_float, env_int, env_opt_int, env_opt_path, env_opt_str, env_str
 from utils import (
     DEFAULT_MODEL,
     atomic_json_dump,
@@ -33,7 +37,13 @@ from utils import (
     resolve_model_device,
 )
 
+# Keep action targets fixed across comparisons unless the experiment explicitly studies
+# a different action vocabulary.
 VALID_ACTIONS = ["think", "search", "click"]
+STRATEGY_ACTIONS = {
+    "react": ["think", "search", "click"],
+    "act_only": ["search", "click"],
+}
 
 
 @dataclass
@@ -67,6 +77,14 @@ def parse_layers(raw):
 
 def parse_csv(raw):
     return [part.strip() for part in str(raw).split(",") if part.strip()]
+
+
+def resolve_action_targets(strategy, raw_targets):
+    if raw_targets is not None:
+        return parse_csv(raw_targets)
+    if strategy in STRATEGY_ACTIONS:
+        return list(STRATEGY_ACTIONS[strategy])
+    return list(VALID_ACTIONS)
 
 
 def is_gemma3_it(model_name):
@@ -132,16 +150,21 @@ def load_trajectory_steps(traj_dir, strategy=None, max_samples=None):
     return steps
 
 
-def sample_representative_steps(steps, per_action, seed, include_invalid=False):
+def sample_representative_steps(
+    steps, per_action, seed, valid_actions=None, include_invalid=False
+):
+    # Keep this per-action sampling rule fixed so circuits are compared from matched
+    # action budgets rather than raw trajectory volume.
+    valid_actions = list(valid_actions or VALID_ACTIONS)
     groups = defaultdict(list)
     for step in steps:
         action = step["action_type"]
-        if action not in VALID_ACTIONS and not include_invalid:
+        if action not in valid_actions and not include_invalid:
             continue
         groups[action].append(step)
     rng = random.Random(seed)
     sampled = []
-    order = VALID_ACTIONS + sorted(k for k in groups if k not in VALID_ACTIONS)
+    order = valid_actions + sorted(k for k in groups if k not in valid_actions)
     for action in order:
         items = groups.get(action, [])
         if not items:
@@ -167,41 +190,18 @@ def trace_prompt(
     edge_threshold,
     offload,
     batch_size,
-    max_seq_len,
     max_feature_nodes,
 ):
     """Trace attribution graph for a single prompt using circuit-tracer's high-level API."""
-    # For Gemma-3 IT models, apply chat template to get proper token format
     if is_gemma3_it(model.cfg.model_name):
-        # If we need to truncate, do it on text before applying chat template
-        # to preserve the required prefix tokens
-        if max_seq_len:
-            # Estimate: truncate text to roughly fit, accounting for chat template overhead
-            # Chat template adds ~10 tokens, so allow margin
-            target_chars = max_seq_len * 3  # ~3 chars per token heuristic
-            if len(prompt) > target_chars:
-                prompt = prompt[-target_chars:]
-
         input_ids = model.tokenizer.apply_chat_template(
             [{"role": "user", "content": prompt}],
             tokenize=True,
             add_generation_prompt=True,
             return_tensors="pt",
         ).to(model.device)
-
-        # Final length check after tokenization
-        if max_seq_len and input_ids.shape[-1] > max_seq_len:
-            # Keep prefix (chat template) and truncate middle
-            prefix_len = 4  # <bos><start_of_turn>user\n
-            suffix_len = max_seq_len - prefix_len
-            input_ids = torch.cat(
-                [input_ids[..., :prefix_len], input_ids[..., -suffix_len:]], dim=-1
-            )
     else:
         input_ids = model.ensure_tokenized(prompt)
-        # Simple truncation for non-Gemma3 models
-        if max_seq_len and input_ids.shape[-1] > max_seq_len:
-            input_ids = input_ids[..., -max_seq_len:]
 
     # Use circuit-tracer's attribute() function with pre-tokenized input
     graph = ct["attribute"](
@@ -440,8 +440,8 @@ def main():
     )
     parser.add_argument(
         "--action-targets",
-        default=env_str("CIRCUIT_ACTION_TARGETS", "think,search,click"),
-        help="Comma-separated action logits to trace",
+        default=env_opt_str("CIRCUIT_ACTION_TARGETS"),
+        help="Optional comma-separated action logits to trace. Defaults depend on --strategy.",
     )
     parser.add_argument(
         "--node-threshold",
@@ -486,12 +486,6 @@ def main():
         help="Batch size for attribution (lower = less VRAM)",
     )
     parser.add_argument(
-        "--max-seq-len",
-        type=int,
-        default=env_opt_int("CIRCUIT_MAX_SEQ_LEN"),
-        help="Max sequence length (truncates from start, keeps end)",
-    )
-    parser.add_argument(
         "--max-feature-nodes",
         type=int,
         default=env_int("CIRCUIT_MAX_FEATURE_NODES", 10000),
@@ -522,15 +516,20 @@ def main():
     parser.add_argument("--tag", default=None, help="Optional output tag override")
     args = parser.parse_args()
 
-    action_targets = parse_csv(args.action_targets)
+    action_targets = resolve_action_targets(args.strategy, args.action_targets)
     steps = load_trajectory_steps(args.trajectories, args.strategy, args.max_samples)
     if not steps:
         raise RuntimeError("No trajectory steps matched the requested filters")
 
-    rep_steps = sample_representative_steps(steps, args.samples_per_action, args.seed)
+    rep_steps = sample_representative_steps(
+        steps,
+        args.samples_per_action,
+        args.seed,
+        valid_actions=action_targets,
+    )
     if not rep_steps:
         raise RuntimeError(
-            "Representative sampling found no valid think/search/click steps"
+            f"Representative sampling found no valid steps for {action_targets}"
         )
     rep_counts = Counter(step["action_type"] for step in rep_steps)
     print(
@@ -589,7 +588,6 @@ def main():
             edge_threshold=args.edge_threshold,
             offload=offload,
             batch_size=args.batch_size,
-            max_seq_len=args.max_seq_len,
             max_feature_nodes=args.max_feature_nodes,
         )
         if result is None:

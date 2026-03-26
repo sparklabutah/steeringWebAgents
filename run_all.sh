@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Minimal pipeline for Gemma-3-4b-it WebShop agent steering research
+# Keep phase ordering and shared hyperparameters fixed within an experiment suite so
+# react and act_only differ only in the intended condition, not pipeline drift.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 

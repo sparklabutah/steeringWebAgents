@@ -1,4 +1,8 @@
-"""WebShop environment and ReAct prompt."""
+"""WebShop environment and ReAct prompt.
+
+Keep the environment text extraction and ReAct few-shot prompt stable: both are
+adapted from the original ReAct WebShop setup and define the baseline interface.
+"""
 
 import requests
 from bs4 import BeautifulSoup
@@ -20,6 +24,7 @@ ACTION_TO_TEMPLATE = {
     "Attributes": "attributes_page.html",
 }
 
+# Mirror the original ReAct WebShop prompt here so steering/eval can reuse it verbatim.
 REACT_PROMPT = """Webshop 
 Instruction:  
 i would like a 3 ounce bottle of bright citrus deodorant for sensitive skin, and price lower than 50.00 dollars 

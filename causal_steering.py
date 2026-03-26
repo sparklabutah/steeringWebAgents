@@ -2,6 +2,11 @@
 
 Uses top causal latents from circuit discovery to steer model behavior.
 Loads decoder directions from SAELens GemmaScope-2 transcoders.
+
+This stage is an analysis adaptation. Steering itself should be evaluated as independent
+inference on held-out tasks, but it depends on trajectories upstream to discover which
+latents to steer. Keep rollout strategy matching, top-k selection, and alpha settings
+fixed within any comparison suite.
 """
 
 import argparse
@@ -32,6 +37,7 @@ from utils import (
     load_model_and_tokenizer,
     resolve_model_name,
 )
+from data_collection import ACT_ONLY_PROMPT
 from webshop_env import REACT_PROMPT, WebshopEnv, set_url
 
 TRANSCODER_RELEASES = {
@@ -61,7 +67,7 @@ def set_determinism(seed):
 
 
 def get_transcoder_release(model_name):
-    model_name = resolve_model_name(model_name)
+    model_name = str(resolve_model_name(model_name))
     if model_name in TRANSCODER_RELEASES:
         return TRANSCODER_RELEASES[model_name]
     for key, release in TRANSCODER_RELEASES.items():
@@ -77,6 +83,22 @@ def load_circuit(circuit_path):
         return torch.load(path, weights_only=False)
     with open(path) as f:
         return json.load(f)
+
+
+def resolve_rollout_strategy(circuit, strategy=None):
+    # Keep rollout prompting matched to the circuit's source strategy by default.
+    if strategy:
+        return strategy
+    circuit_strategy = circuit.get("strategy")
+    if circuit_strategy in {"react", "act_only"}:
+        return circuit_strategy
+    return "react"
+
+
+def get_rollout_prompt(strategy):
+    if strategy == "act_only":
+        return ACT_ONLY_PROMPT
+    return REACT_PROMPT
 
 
 def extract_top_causal_latents(circuit, top_k):
@@ -172,9 +194,11 @@ def run_episode(
     env,
     session_id,
     directions_by_layer,
+    init_prompt,
     alpha,
     max_steps,
     max_new_tokens,
+    context_limit=6400,
 ):
     """Run one WebShop episode with causal steering.
 
@@ -228,7 +252,9 @@ def run_episode(
                 steps.append(step_info)
                 break
 
-            full_prompt = REACT_PROMPT + prompt
+            # Match the original ReAct/WebShop rollout rule: keep the few-shot prefix
+            # intact and clip only old trajectory history from the left.
+            full_prompt = init_prompt + prompt[-(context_limit - len(init_prompt)) :]
             inputs = build_inputs(tokenizer, full_prompt, device)
 
             with torch.no_grad():
@@ -273,15 +299,18 @@ def run_steering_experiment(
     env,
     directions_by_layer,
     latent_info,
+    rollout_strategy,
     alphas,
     episodes,
     max_steps,
     max_new_tokens,
     start_episode,
     out_dir,
+    context_limit=6400,
 ):
     """Run steering experiment across multiple alphas and episodes."""
     layers = get_model_layers(model)
+    init_prompt = get_rollout_prompt(rollout_strategy)
     os.makedirs(out_dir, exist_ok=True)
 
     results_path = os.path.join(out_dir, "results.json")
@@ -313,9 +342,11 @@ def run_steering_experiment(
                 env,
                 session_id,
                 directions_by_layer,
+                init_prompt,
                 alpha,
                 max_steps,
                 max_new_tokens,
+                context_limit,
             )
             ep_results.append(result)
             print(
@@ -346,6 +377,7 @@ def run_steering_experiment(
         # Incremental save
         exp_data = {
             "latents": latent_info,
+            "rollout_strategy": rollout_strategy,
             "results_by_alpha": results_by_alpha,
         }
         atomic_json_dump(exp_data, results_path, indent=2, default=str)
@@ -377,12 +409,24 @@ def main():
         default=env_opt_int("EPISODES") or 10,
         help="Number of episodes per alpha",
     )
+    parser.add_argument(
+        "--strategy",
+        choices=["react", "act_only"],
+        default=None,
+        help="Rollout prompt style. Defaults to the circuit's saved strategy.",
+    )
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--width", default=env_str("TRANSCODER_WIDTH", "16k"))
     parser.add_argument("--l0", default=env_str("TRANSCODER_L0", "big"))
     parser.add_argument("--max-steps", type=int, default=env_int("MAX_STEPS", 15))
     parser.add_argument(
         "--max-new-tokens", type=int, default=env_int("MAX_NEW_TOKENS", 64)
+    )
+    parser.add_argument(
+        "--context-limit",
+        type=int,
+        default=env_int("CONTEXT_LIMIT", 6400),
+        help="Character budget for rollout history, matching original ReAct WebShop.",
     )
     parser.add_argument(
         "--start-episode", type=int, default=env_int("STEER_START_EPISODE", 0)
@@ -405,6 +449,7 @@ def main():
     # Load circuit and extract top causal latents
     print(f"[INIT] Loading circuit from {args.circuit}...", flush=True)
     circuit = load_circuit(args.circuit)
+    rollout_strategy = resolve_rollout_strategy(circuit, args.strategy)
     latents = extract_top_causal_latents(circuit, args.top_k)
     if not latents:
         raise RuntimeError("No causal latents found in circuit file")
@@ -420,6 +465,8 @@ def main():
     device = get_model_device(model)
     print(f"[INIT] Model loaded in {time.time() - t0:.1f}s on {device}", flush=True)
 
+    # Keep this decoder-direction construction fixed across runs. It is the repo's
+    # adapted steering rule, not an original ReAct component.
     # Build steering directions from transcoders
     release = get_transcoder_release(model_name)
     directions_by_layer = build_steering_directions(
@@ -440,6 +487,7 @@ def main():
     print(f"\n{'=' * 60}")
     print(f"CAUSAL STEERING EXPERIMENT")
     print(f"  Circuit: {args.circuit}")
+    print(f"  Rollout strategy: {rollout_strategy}")
     print(f"  Top-K: {args.top_k}")
     print(f"  Alphas: {alphas}")
     print(f"  Episodes: {args.episodes}")
@@ -452,12 +500,14 @@ def main():
         env,
         directions_by_layer,
         latent_info,
+        rollout_strategy,
         alphas,
         args.episodes,
         args.max_steps,
         args.max_new_tokens,
         args.start_episode,
         out_dir,
+        args.context_limit,
     )
 
     # Print summary table
